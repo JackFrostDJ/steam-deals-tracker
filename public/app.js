@@ -6,7 +6,7 @@ const state = {
   user: null, people: [], games: [], loading: false, error: '',
   query: '', filter: 'all', sort: 'added',
   selected: new Set(),
-  showAdd: false, addQuery: '', results: [], searching: false,
+  showAdd: false, addQuery: '', addPrivate: false, results: [], searching: false,
 };
 
 // ---------- helpers ----------
@@ -37,6 +37,8 @@ const ICON = {
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
 };
 // If a thumbnail fails to load, swap in the initials placeholder.
 const img = (src, alt, fallbackText = '') => h('img', { src, alt, loading: 'lazy', onerror: (e) => e.currentTarget.replaceWith(h('span', { class: 'ph' }, fallbackText)) });
@@ -74,8 +76,8 @@ async function loadGames() {
     state.games = games;
     const priced = games.find((g) => g.deal?.available);
     if (priced) currency = priced.deal.currency;
-    const ids = new Set(games.map((g) => g.id));
-    state.selected = new Set([...state.selected].filter((id) => ids.has(id)));
+    const keys = new Set(games.map((g) => g.key));
+    state.selected = new Set([...state.selected].filter((k) => keys.has(k)));
   } catch (e) { state.error = e.message; }
   state.loading = false; render();
 }
@@ -96,28 +98,41 @@ function onAddInput(e) {
 async function addGame(id, btn) {
   btn.disabled = true; btn.textContent = 'Adding…';
   try {
-    await api('/api/games', { method: 'POST', body: { id } });
+    await api('/api/games', { method: 'POST', body: { id, private: state.addPrivate } });
     state.results = state.results.map((r) => (r.id === id ? { ...r, tracked: true } : r));
-    toast('Added to the list');
+    toast(state.addPrivate ? 'Added to your private list' : 'Added to the shared list');
     await loadGames();
   } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'Add to list'; }
 }
-async function removeGames(ids) {
-  const names = state.games.filter((g) => ids.includes(g.id)).map((g) => g.title);
+async function removeGames(keys) {
+  const picked = state.games.filter((g) => keys.includes(g.key));
+  const names = picked.map((g) => g.title);
+  const ids = picked.map((g) => g.id);
   const dlg = document.getElementById('confirm');
-  document.getElementById('confirm-title').textContent = ids.length === 1 ? 'Remove this game?' : `Remove ${ids.length} games?`;
-  document.getElementById('confirm-body').textContent = `${names.join(', ')} will be removed for both of you.`;
+  document.getElementById('confirm-title').textContent = keys.length === 1 ? 'Remove this game?' : `Remove ${keys.length} games?`;
+  const sharedCount = picked.filter((g) => !g.private).length;
+  document.getElementById('confirm-body').textContent = `${names.join(', ')} will be removed${sharedCount ? ' for both of you' : ' from your private list'}.`;
   dlg.returnValue = '';
   dlg.showModal();
   const answer = await new Promise((r) => dlg.addEventListener('close', () => r(dlg.returnValue), { once: true }));
   if (answer !== 'ok') return;
   try {
-    await api('/api/games', { method: 'DELETE', body: { ids } });
-    ids.forEach((id) => state.selected.delete(id));
+    await api('/api/games', { method: 'DELETE', body: { keys } });
+    keys.forEach((k) => state.selected.delete(k));
     state.results = state.results.map((r) => (ids.includes(r.id) ? { ...r, tracked: false } : r));
-    toast(ids.length === 1 ? 'Removed' : `Removed ${ids.length} games`);
+    toast(keys.length === 1 ? 'Removed' : `Removed ${keys.length} games`);
     await loadGames();
   } catch (e) { toast(e.message); }
+}
+
+async function setPrivate(g, makePrivate, btn) {
+  btn.disabled = true;
+  try {
+    const { key } = await api('/api/games', { method: 'PATCH', body: { key: g.key, private: makePrivate } });
+    if (state.selected.delete(g.key)) state.selected.add(key);
+    toast(makePrivate ? `${g.title} is now private — only you can see it` : `${g.title} is now shared`);
+    await loadGames();
+  } catch (e) { toast(e.message); btn.disabled = false; }
 }
 
 // ---------- views ----------
@@ -151,6 +166,8 @@ function computeView() {
   let list = state.games.filter((g) => !q || g.title.toLowerCase().includes(q));
   if (state.filter === 'sale') list = list.filter((g) => g.deal?.onSale);
   if (state.filter === 'low') list = list.filter((g) => g.deal?.nearLow);
+  if (state.filter === 'private') list = list.filter((g) => g.private);
+  if (state.filter === 'shared') list = list.filter((g) => !g.private);
   const by = {
     added: (a, b) => String(b.addedAt).localeCompare(String(a.addedAt)),
     discount: (a, b) => (b.deal?.cut ?? -1) - (a.deal?.cut ?? -1),
@@ -175,9 +192,9 @@ function renderStats() {
 }
 
 function renderToolbar() {
-  const filters = [['all', 'All'], ['sale', 'On sale'], ['low', 'Near lowest']];
+  const filters = [['all', 'All'], ['sale', 'On sale'], ['low', 'Near lowest'], ['shared', 'Shared'], ['private', 'Private']];
   const visible = computeView();
-  const allSelected = visible.length > 0 && visible.every((g) => state.selected.has(g.id));
+  const allSelected = visible.length > 0 && visible.every((g) => state.selected.has(g.key));
   return h('div', { class: 'row toolbar' },
     h('label', { class: 'field', for: 'q' }, svg(ICON.search), h('span', { class: 'sr' }, 'Search your list'),
       h('input', { id: 'q', type: 'search', placeholder: 'Search your list…', value: state.query,
@@ -189,7 +206,7 @@ function renderToolbar() {
       [['added', 'Recently added'], ['discount', 'Biggest discount'], ['cheapest', 'Cheapest now'], ['title', 'A–Z']]
         .map(([v, l]) => h('option', { value: v, selected: state.sort === v }, l))),
     h('button', { type: 'button', class: 'btn', onclick: () => {
-      if (allSelected) visible.forEach((g) => state.selected.delete(g.id)); else visible.forEach((g) => state.selected.add(g.id));
+      if (allSelected) visible.forEach((g) => state.selected.delete(g.key)); else visible.forEach((g) => state.selected.add(g.key));
       render();
     } }, allSelected ? 'Clear selection' : 'Select all'),
     h('button', { type: 'button', class: 'btn primary', 'aria-expanded': String(state.showAdd), onclick: () => { state.showAdd = !state.showAdd; render(); if (state.showAdd) document.getElementById('addq')?.focus(); } },
@@ -217,22 +234,29 @@ function addPanel() {
       h('span', { class: 'small muted' }, 'Prices only count stores selling Steam keys')),
     h('label', { class: 'field', for: 'addq' }, svg(ICON.search), h('span', { class: 'sr' }, 'Search games'),
       h('input', { id: 'addq', type: 'search', placeholder: 'Type a game title…', value: state.addQuery, oninput: onAddInput, autocomplete: 'off' })),
+    h('label', { class: 'switch' },
+      h('input', { id: 'addpriv', type: 'checkbox', role: 'switch', checked: state.addPrivate, onchange: (e) => { state.addPrivate = e.target.checked; render(); } }),
+      h('span', { class: 'track', 'aria-hidden': 'true' }),
+      h('span', {}, h('strong', {}, 'Private'), h('span', { class: 'small muted' },
+        state.addPrivate ? ' — games you add now are only visible to you' : ' — off: games you add are shared with everyone'))),
     h('div', { class: 'results', style: 'display:flex;flex-direction:column;gap:8px' }));
 }
 
 function card(g) {
   const d = g.deal || {};
-  const sel = state.selected.has(g.id);
+  const sel = state.selected.has(g.key);
+  const mine = g.addedBy === state.user.id;
   const thumb = safeUrl(g.thumbnail);
   const barPct = d.available && d.regular > d.low ? Math.max(3, Math.min(100, Math.round(((d.current - d.low) / (d.regular - d.low)) * 100))) : 100;
   const verdictClass = !d.onSale ? 'wait' : d.nearLow ? 'good' : 'ok';
   const meta = [g.releaseYear, ...(g.tags || [])].filter(Boolean).join(' · ');
-  return h('article', { class: `card${sel ? ' selected' : ''}` },
+  return h('article', { class: `card${sel ? ' selected' : ''}${g.private ? ' private' : ''}` },
     h('div', { class: 'thumb' },
       thumb ? img(thumb, `${g.title} banner`, initials(g.title)) : h('span', { class: 'ph' }, initials(g.title)),
-      h('label', { class: 'pick' }, h('input', { type: 'checkbox', checked: sel, onchange: (e) => { e.target.checked ? state.selected.add(g.id) : state.selected.delete(g.id); render(); } }),
+      h('label', { class: 'pick' }, h('input', { type: 'checkbox', checked: sel, onchange: (e) => { e.target.checked ? state.selected.add(g.key) : state.selected.delete(g.key); render(); } }),
         h('span', {}, sel ? 'Selected' : 'Select'), h('span', { class: 'sr' }, g.title)),
-      h('button', { type: 'button', class: 'iconbtn', 'aria-label': `Remove ${g.title}`, onclick: () => removeGames([g.id]) }, svg(ICON.trash)),
+      h('button', { type: 'button', class: 'iconbtn', 'aria-label': `Remove ${g.title}`, onclick: () => removeGames([g.key]) }, svg(ICON.trash)),
+      g.private ? h('span', { class: 'privbadge' }, svg(ICON.lock, 14), 'Private') : null,
       d.onSale ? h('span', { class: 'badge' }, `-${d.cut}%`) : null),
     h('div', { class: 'body' },
       h('div', { class: 'titlerow' },
@@ -254,7 +278,10 @@ function card(g) {
           fact('Steam sales / year', String(d.saleStarts12m))),
       ] : h('p', { class: 'muted' }, 'No store is selling a Steam key for this game right now.'),
       h('div', { class: 'foot' },
-        h('span', {}, 'Added by ', h('strong', { style: 'color:var(--text)' }, personName(g.addedBy))),
+        h('span', { class: 'row', style: 'gap:10px' },
+          h('span', {}, g.private ? 'Only you can see this' : ['Added by ', h('strong', { style: 'color:var(--text)' }, personName(g.addedBy))]),
+          mine ? h('button', { type: 'button', class: 'linkbtn', onclick: (e) => setPrivate(g, !g.private, e.currentTarget) },
+            svg(g.private ? ICON.users : ICON.lock, 14), g.private ? 'Share' : 'Make private') : null),
         h('span', { class: 'row', style: 'gap:14px' },
           d.bestUrl ? h('a', { href: d.bestUrl, target: '_blank', rel: 'noopener noreferrer' }, `Buy at ${d.bestShop}`) : null,
           h('a', { href: safeUrl(g.itadUrl) || '#', target: '_blank', rel: 'noopener noreferrer' }, 'IsThereAnyDeal')))));
@@ -272,7 +299,7 @@ function renderList() {
 }
 
 function selectionBar() {
-  const picked = state.games.filter((g) => state.selected.has(g.id));
+  const picked = state.games.filter((g) => state.selected.has(g.key));
   if (!picked.length) return null;
   const today = sum(picked, 'current'), full = sum(picked, 'regular'), lows = sum(picked, 'low');
   const unpriced = picked.filter((g) => !g.deal?.available).length;
@@ -308,7 +335,7 @@ function render() {
     state.showAdd ? addPanel() : null,
     h('div', { id: 'list' }),
     h('p', { class: 'small muted', style: 'margin:0' },
-      `Prices come from IsThereAnyDeal for ${state.user.country} and only include stores selling Steam keys. ${others ? `${others} sees prices in their own currency.` : ''} Prices refresh about hourly.`),
+      `Prices come from IsThereAnyDeal for ${state.user.country} and only include stores selling Steam keys. ${others ? `${others} sees prices in their own currency.` : ''} Private games are visible only to the person who added them. Prices refresh about hourly.`),
     selectionBar()].filter(Boolean));
   renderList();
   if (state.showAdd) renderAdd();

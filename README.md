@@ -7,6 +7,7 @@ A shared Steam game deal tracker for Joel and Rashmi, powered by the
 - Shows current price, discount, all-time low and when it was last hit, last discount, sale frequency, cheapest store, Steam review score and the game's banner art.
 - Search IsThereAnyDeal and add games, remove one or many at once, and select games to compare what they'd cost together.
 - Separate logins for each person; "Added by" is recorded automatically.
+- **Private games:** switch on *Private* when adding (off by default), or use *Make private* / *Share* on any card you added. A private game is visible only to you: it is hidden from the other person's list, totals and search, and they can't delete or change it. Both of you can privately track the same game.
 
 ## How secrets are kept safe
 
@@ -59,7 +60,7 @@ Rashmi can also run `npm run hash-password` herself and send you only the hash, 
 ```
 public/           front end (plain HTML/CSS/JS, no build step)
 api/session.js    sign in / out
-api/games.js      list, add, batch remove
+api/games.js      list, add, make private/shared, batch remove
 api/search.js     IsThereAnyDeal search
 api/_lib/         ITAD client, Redis client, auth, price maths
 tracker.config.js non-secret settings

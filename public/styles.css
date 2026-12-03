@@ -95,4 +95,15 @@ dl.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .dialog::backdrop { background: rgba(0,0,0,.6); }
 .dialog form { display: flex; flex-direction: column; gap: 12px; }
 .toast { position: fixed; top: 16px; right: 16px; background: #1B2734; border: 1px solid var(--line-2); padding: 12px 16px; border-radius: 12px; z-index: 20; }
+.privbadge { position: absolute; right: 62px; top: 18px; display: inline-flex; align-items: center; gap: 6px; background: rgba(14,21,29,.82); color: #C9B8FF; font-size: 13px; font-weight: 600; padding: 5px 10px; border-radius: 8px; }
+.card.private { border-style: dashed; border-color: #4A4270; }
+.linkbtn { background: none; border: 0; padding: 0; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; color: var(--amber); font-weight: 600; font-size: 13px; cursor: pointer; }
+.linkbtn:hover { color: #FFD27A; }
+.switch { display: flex; align-items: center; gap: 12px; cursor: pointer; min-height: 44px; }
+.switch input { position: absolute; opacity: 0; width: 44px; height: 26px; margin: 0; cursor: pointer; }
+.switch .track { width: 44px; height: 26px; border-radius: 13px; background: var(--line-2); position: relative; flex-shrink: 0; transition: background .15s; }
+.switch .track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); transition: transform .15s; }
+.switch input:checked + .track { background: #7C6BD6; }
+.switch input:checked + .track::after { transform: translateX(18px); }
+.switch input:focus-visible + .track { outline: 2px solid var(--amber); outline-offset: 2px; }
 @media (max-width: 560px) { .wrap { padding: 20px 14px 220px; } .selbar .totals b { font-size: 18px; } }

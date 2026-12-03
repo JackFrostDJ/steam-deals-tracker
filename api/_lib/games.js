@@ -1,4 +1,7 @@
-// The shared list lives in one Redis hash: field = IsThereAnyDeal game id.
+// Every tracked game lives in one Redis hash.
+//   shared game  → field "<gameId>"                 (everyone sees it)
+//   private game → field "private:<userId>:<gameId>" (only its owner sees it)
+// The field is the entry's `key`, which the front end uses to select, delete and toggle.
 // Prices are fetched per viewer country, so Joel sees AUD and Rashmi sees CAD.
 
 import config from '../../tracker.config.js';
@@ -9,19 +12,33 @@ import { summarize, pickThumbnail } from './deals.js';
 const LIST_KEY = 'tracker:games';
 export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function listEntries() {
+export const keyFor = (entry) => (entry.private ? `private:${entry.addedBy}:${entry.id}` : entry.id);
+export const isVisibleTo = (entry, user) => !entry.private || entry.addedBy === user.id;
+
+async function allEntries() {
   const flat = (await redis('HGETALL', LIST_KEY)) || [];
   const out = [];
   for (let i = 0; i < flat.length; i += 2) {
-    try { out.push(JSON.parse(flat[i + 1])); } catch { /* skip bad row */ }
+    try { out.push({ ...JSON.parse(flat[i + 1]), key: flat[i] }); } catch { /* skip bad row */ }
   }
-  return out.sort((a, b) => String(a.addedAt).localeCompare(String(b.addedAt)));
+  return out;
+}
+
+// What one user can see: all shared games plus their own private ones.
+// If a game is both shared and in their private list, the shared copy wins.
+export async function listVisible(user) {
+  const seen = new Map();
+  for (const e of await allEntries()) {
+    if (!isVisibleTo(e, user)) continue;
+    const prev = seen.get(e.id);
+    if (!prev || (prev.private && !e.private)) seen.set(e.id, e);
+  }
+  return [...seen.values()].sort((a, b) => String(a.addedAt).localeCompare(String(b.addedAt)));
 }
 
 export const countEntries = () => redis('HLEN', LIST_KEY);
-export const hasEntry = async (id) => (await redis('HEXISTS', LIST_KEY, id)) === 1;
-export const saveEntry = (entry) => redis('HSET', LIST_KEY, entry.id, JSON.stringify(entry));
-export const removeEntries = (ids) => (ids.length ? redis('HDEL', LIST_KEY, ...ids) : 0);
+export const saveEntry = (entry) => redis('HSET', LIST_KEY, keyFor(entry), JSON.stringify({ ...entry, key: undefined }));
+export const removeKeys = (keys) => (keys.length ? redis('HDEL', LIST_KEY, ...keys) : 0);
 
 export const getInfo = (id) => cached(`cache:info:${id}`, config.cacheSeconds.info, () => gameInfo(id));
 
@@ -68,7 +85,9 @@ export async function enrich(entries, country) {
     const deal = summarize({ priceEntry, history: Array.isArray(history) ? history : [], config });
     const review = Array.isArray(info?.reviews) ? info.reviews.find((r) => /steam/i.test(r?.source || '')) : null;
     return {
+      key: e.key,
       id: e.id,
+      private: Boolean(e.private),
       title: info?.title || e.title,
       slug: info?.slug || e.slug,
       thumbnail: pickThumbnail(info?.assets),
