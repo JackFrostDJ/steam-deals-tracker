@@ -61,3 +61,32 @@ test("old saved 'one' is read as Friend's Pass", () => {
   const p = playability({ entry: { play: { requirement: 'one', owners: ['joel'] } }, deal, steam: null, people });
   assert.equal(p.requirement, 'friendspass'); assert.equal(p.playable, true);
 });
+
+import { readCategories } from '../api/_lib/steam.js';
+import { suggestRequirement, coopTags } from '../api/_lib/play.js';
+
+test('reads Steam categories by id or by description', () => {
+  assert.equal(readCategories([{ id: 38 }]).onlineCoop, true);
+  assert.equal(readCategories([{ id: 999, description: 'Remote Play Together' }]).remotePlayTogether, true);
+  assert.equal(readCategories([{ id: 999, description: 'Online PvP' }]).online, true);
+  assert.equal(readCategories([{ id: 2, description: 'Single-player' }]).online, false);
+});
+
+test('suggestions follow what Steam says the game supports', () => {
+  const S = (cats) => ({ appid: 1, hasCategories: true, ...readCategories(cats) });
+  assert.equal(suggestRequirement({ steam: S([{ id: 38 }, { id: 44 }]) }).requirement, 'each');
+  const local = suggestRequirement({ steam: S([{ id: 39 }, { id: 44 }]) });
+  assert.equal(local.requirement, 'remoteplay'); assert.match(local.reason, /Local co-op only/);
+  const none = suggestRequirement({ steam: S([{ id: 2 }]) });
+  assert.equal(none.requirement, 'each'); assert.equal(none.warning, 'no-online');
+  assert.equal(suggestRequirement({ steam: null }).requirement, 'each');
+  assert.deepEqual(coopTags(S([{ id: 39 }, { id: 44 }])), ['Local co-op only', 'Remote Play Together']);
+});
+
+test('Steam-detected owners count, and a no-online warning goes away once you pick something', () => {
+  const steam = { appid: 1, hasCategories: true, ...readCategories([{ id: 2 }]) };
+  let p = playability({ entry: {}, deal, steam, people, autoOwners: ['joel', 'stranger'] });
+  assert.deepEqual(p.owners, ['joel']); assert.deepEqual(p.autoOwners, ['joel']); assert.equal(p.warning, 'no-online');
+  p = playability({ entry: { play: { requirement: 'remoteplay' } }, deal, steam, people });
+  assert.equal(p.warning, null);
+});

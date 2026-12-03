@@ -7,12 +7,19 @@ process.env.KV_REST_API_URL = 'https://redis.test';
 process.env.KV_REST_API_TOKEN = 'redis-token';
 process.env.ITAD_API_KEY = 'itad-secret-key';
 process.env.SESSION_SECRET = 'x'.repeat(48);
+process.env.STEAM_API_KEY = 'steam-secret-key';
+process.env.CRON_SECRET = 'cron-secret-value';
+const discordPosts = [];
+const STEAM_ID_JOEL = '76561198000000001';
+const STEAM_ID_RASHMI = '76561198000000002';
+const LIBRARIES = { [STEAM_ID_JOEL]: [413150], [STEAM_ID_RASHMI]: [] };
 
 const { hashPassword } = await import('../api/_lib/auth.js');
 process.env.PASSWORD_HASH_JOEL = hashPassword('joel-password-1');
 process.env.PASSWORD_HASH_RASHMI = hashPassword('rashmi-password-1');
 
 const GAME = '018d937f-0000-7000-8000-000000000001';
+const LOCAL_ONLY = '018d937f-0000-7000-8000-000000000009';
 const db = new Map();
 const itadCalls = [];
 
@@ -37,16 +44,39 @@ globalThis.fetch = async (url, init = {}) => {
       default: throw new Error('unexpected redis ' + cmd);
     }
   }
+  if (u.host === 'discord.com') { discordPosts.push(JSON.parse(init.body)); return json({}, 204); }
+  if (u.host === 'api.frankfurter.dev') {
+    const R = { 'CAD:AUD': 1.1, 'AUD:CAD': 0.91 };
+    return json({ rates: { [u.searchParams.get('quotes') || u.searchParams.get('symbols')]: R[`${u.searchParams.get('base')}:${u.searchParams.get('quotes') || u.searchParams.get('symbols')}`] } });
+  }
+  if (u.host === 'store.steampowered.com') {
+    const app = u.searchParams.get('appids');
+    const cc = u.searchParams.get('cc');
+    const D = {
+      413150: { is_free: false, categories: [{ id: 38, description: 'Online Co-op' }, { id: 39, description: 'Shared/Split Screen Co-op' }, { id: 44, description: 'Remote Play Together' }] },
+      1225570: { is_free: false, categories: [{ id: 39, description: 'Shared/Split Screen Co-op' }, { id: 44, description: 'Remote Play Together' }], price_overview: { currency: cc === 'ca' ? 'CAD' : 'AUD', initial: 2995, final: cc === 'ca' ? 1200 : 2995, discount_percent: cc === 'ca' ? 60 : 0 } },
+    };
+    return json({ [app]: D[app] ? { success: true, data: D[app] } : { success: false } });
+  }
+  if (u.host === 'api.steampowered.com') {
+    assert.equal(u.searchParams.get('key'), 'steam-secret-key');
+    if (u.pathname.includes('ResolveVanityURL')) return json({ response: u.searchParams.get('vanityurl') === 'jackfrost' ? { success: 1, steamid: STEAM_ID_JOEL } : { success: 42 } });
+    if (u.pathname.includes('GetOwnedGames')) {
+      const lib = LIBRARIES[u.searchParams.get('steamid')];
+      return json({ response: lib ? { game_count: lib.length, games: lib.map((appid) => ({ appid })) } : {} });
+    }
+  }
   assert.equal(u.host, 'api.isthereanydeal.com');
   assert.equal(init.headers['ITAD-API-Key'], 'itad-secret-key');
   assert.equal(u.searchParams.get('key'), null, 'key must not be in the URL');
   itadCalls.push(u.pathname + '?' + u.searchParams);
   if (u.pathname === '/games/search/v1') return json([{ id: GAME, slug: 'stardew-valley', title: 'Stardew Valley', type: 'game', mature: false, assets: { banner400: 'https://assets.isthereanydeal.com/sv/banner400.jpg' } }]);
-  if (u.pathname === '/games/info/v2') return json({ id: u.searchParams.get('id'), slug: 'stardew-valley', title: 'Stardew Valley', releaseDate: '2016-02-26', tags: ['Farming Sim'], assets: { banner400: 'https://assets.isthereanydeal.com/sv/banner400.jpg' }, reviews: [{ source: 'Steam', score: 98 }], urls: { game: 'https://isthereanydeal.com/game/stardew-valley/info/' } });
+  if (u.pathname === '/games/info/v2' && u.searchParams.get('id') === LOCAL_ONLY) return json({ id: LOCAL_ONLY, slug: 'unravel-two', title: 'Unravel Two', appid: 1225570, assets: {}, urls: {} });
+  if (u.pathname === '/games/info/v2') return json({ id: u.searchParams.get('id'), appid: u.searchParams.get('id') === GAME ? 413150 : undefined, slug: 'stardew-valley', title: 'Stardew Valley', releaseDate: '2016-02-26', tags: ['Farming Sim'], assets: { banner400: 'https://assets.isthereanydeal.com/sv/banner400.jpg' }, reviews: [{ source: 'Steam', score: 98 }], urls: { game: 'https://isthereanydeal.com/game/stardew-valley/info/' } });
   if (u.pathname === '/games/prices/v3') {
     const cur = u.searchParams.get('country') === 'CA' ? 'CAD' : 'AUD';
     const p = (a) => ({ amount: a, amountInt: a * 100, currency: cur });
-    return json(JSON.parse(init.body).map((id) => ({ id, deals: [
+    return json(JSON.parse(init.body).map((id) => (id === LOCAL_ONLY ? { id, deals: [] } : { id, deals: [
       { shop: { id: 61, name: 'Steam' }, price: p(13.48), regular: p(22.45), cut: 40, storeLow: p(11.22), drm: [{ id: 61, name: 'Steam' }], url: 'https://store.steampowered.com/app/413150' },
     ] })));
   }
@@ -60,10 +90,11 @@ const search = (await import('../api/search.js')).default;
 const account = (await import('../api/account.js')).default;
 const avatarRoute = (await import('../api/avatar.js')).default;
 const settingsRoute = (await import('../api/settings.js')).default;
+const cron = (await import('../api/cron.js')).default;
 
-async function call(handler, { method = 'GET', url = '/', body, cookie, origin = 'https://tracker.test' } = {}) {
+async function call(handler, { method = 'GET', url = '/', body, cookie, auth, origin = 'https://tracker.test' } = {}) {
   const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
-  Object.assign(req, { method, url, headers: { host: 'tracker.test', 'x-forwarded-for': '1.2.3.4', ...(origin ? { origin } : {}), ...(method !== 'GET' ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) } });
+  Object.assign(req, { method, url, headers: { host: 'tracker.test', 'x-forwarded-for': '1.2.3.4', ...(origin ? { origin } : {}), ...(method !== 'GET' ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...(auth ? { authorization: auth } : {}) } });
   const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.raw = b; try { this.body = b ? JSON.parse(b) : null; } catch { this.body = null; } } };
   await handler(req, res);
   return res;
@@ -252,6 +283,82 @@ test('playability: mark owners and requirement, playable games keep that state',
   await call(games, { method: 'DELETE', body: { keys: [g.key] }, cookie: joel });
 });
 
+test('Steam library linking ticks ownership automatically and adds co-op tags', async () => {
+  assert.equal((await call(account, { method: 'POST', body: { action: 'steam', profile: 'not a profile !!' }, cookie: joel })).statusCode, 400);
+  const linked = await call(account, { method: 'POST', body: { action: 'steam', profile: 'https://steamcommunity.com/id/jackfrost/' }, cookie: joel });
+  assert.equal(linked.statusCode, 200);
+  assert.equal(linked.body.user.steamLinked, true);
+  assert.deepEqual(linked.body.library, { visible: true, count: 1 });
+  assert.equal((await call(account, { method: 'POST', body: { action: 'steam', profile: STEAM_ID_JOEL }, cookie: rashmi })).statusCode, 409);
+  const r = await call(account, { method: 'POST', body: { action: 'steam', profile: `https://steamcommunity.com/profiles/${STEAM_ID_RASHMI}` }, cookie: rashmi });
+  assert.equal(r.body.user.steamLinked, true);
+
+  await call(games, { method: 'POST', body: { id: GAME }, cookie: rashmi });
+  const g = (await call(games, { cookie: rashmi })).body.games.find((x) => x.id === GAME);
+  assert.deepEqual(g.play.autoOwners, ['joel']);
+  assert.deepEqual(g.play.owners, ['joel']);
+  assert.equal(g.play.summary, 'Rashmi still needs to buy it');
+  assert.deepEqual(g.play.tags, ['Online co-op', 'Local co-op', 'Remote Play Together']);
+  assert.equal(g.play.suggested, 'each');
+
+  // both people's prices, each in their own currency, plus a converted figure
+  const mine = g.prices.find((x) => x.userId === 'rashmi');
+  const his = g.prices.find((x) => x.userId === 'joel');
+  assert.equal(mine.currency, 'CAD'); assert.equal(his.currency, 'AUD');
+  assert.equal(his.inViewerCurrency, Math.round(13.48 * 0.91 * 100) / 100);
+  assert.equal(g.cheapestFor, null); // needs a copy each, so no "who should buy"
+});
+
+test('local-only games suggest Remote Play and say who it is cheaper for', async () => {
+  await call(games, { method: 'POST', body: { id: LOCAL_ONLY }, cookie: joel });
+  const g = (await call(games, { cookie: joel })).body.games.find((x) => x.id === LOCAL_ONLY);
+  assert.equal(g.play.suggested, 'remoteplay');
+  assert.equal(g.play.blocker, 'controller');
+  assert.deepEqual(g.play.tags, ['Local co-op only', 'Remote Play Together']);
+  assert.equal(g.deal.current, 29.95); assert.equal(g.deal.bestShop, 'Steam'); // Steam store fallback
+  const rp = g.prices.find((x) => x.userId === 'rashmi');
+  assert.equal(rp.current, 12); assert.equal(rp.currency, 'CAD'); assert.equal(rp.inViewerCurrency, 13.2);
+  assert.equal(g.cheapestFor, 'rashmi');
+});
+
+test('notes and alert targets', async () => {
+  const g = (await call(games, { cookie: joel })).body.games.find((x) => x.id === LOCAL_ONLY);
+  assert.equal((await call(games, { method: 'PATCH', body: { key: g.key, notes: 'x'.repeat(1001) }, cookie: joel })).statusCode, 400);
+  await call(games, { method: 'PATCH', body: { key: g.key, notes: '  Wait for the summer sale  ' }, cookie: joel });
+  assert.equal((await call(games, { method: 'PATCH', body: { key: g.key, target: -1 }, cookie: joel })).statusCode, 400);
+  await call(games, { method: 'PATCH', body: { key: g.key, target: 30 }, cookie: joel });
+  const forJoel = (await call(games, { cookie: joel })).body.games.find((x) => x.id === LOCAL_ONLY);
+  assert.equal(forJoel.notes.text, 'Wait for the summer sale'); assert.equal(forJoel.notes.by, 'joel');
+  assert.equal(forJoel.myTarget, 30);
+  const forRashmi = (await call(games, { cookie: rashmi })).body.games.find((x) => x.id === LOCAL_ONLY);
+  assert.equal(forRashmi.notes.text, 'Wait for the summer sale');
+  assert.equal(forRashmi.myTarget, null); // targets are per person
+});
+
+test('alerts: webhook settings, test message, and the daily job', async () => {
+  assert.equal((await call(account, { method: 'POST', body: { action: 'test-alert' }, cookie: joel })).statusCode, 400);
+  assert.equal((await call(account, { method: 'POST', body: { action: 'alerts', discordWebhook: 'https://evil.test/hook' }, cookie: joel })).statusCode, 400);
+  const hook = 'https://discord.com/api/webhooks/123/abc-DEF_9';
+  const saved = await call(account, { method: 'POST', body: { action: 'alerts', discordWebhook: hook, onLows: true }, cookie: joel });
+  assert.deepEqual(saved.body.user.alerts, { discord: true, onLows: true });
+  assert.ok(!JSON.stringify(saved.body).includes('abc-DEF_9'), 'webhook is never sent back');
+  await call(account, { method: 'POST', body: { action: 'test-alert' }, cookie: joel });
+  assert.match(discordPosts.at(-1).content, /Test from Deal Watchlist/);
+
+  assert.equal((await call(cron, { headers: {} })).statusCode, 401);
+  assert.equal((await call(cron, { auth: 'Bearer wrong' })).statusCode, 401);
+  const before = discordPosts.length;
+  const run = await call(cron, { auth: 'Bearer cron-secret-value' });
+  assert.equal(run.statusCode, 200);
+  assert.equal(run.body.alerts.find((a) => a.user === 'joel').sent, 1);
+  assert.match(discordPosts.at(-1).content, /Unravel Two/);
+  assert.equal(discordPosts.length, before + 1);
+  // same price next day → no repeat
+  const again = await call(cron, { auth: 'Bearer cron-secret-value' });
+  assert.equal(again.body.alerts.find((a) => a.user === 'joel').sent, 0);
+  assert.equal(discordPosts.length, before + 1);
+});
+
 test('setup problems are explained without revealing secrets', async () => {
   const saved = { url: process.env.KV_REST_API_URL, redis: process.env.REDIS_URL };
   delete process.env.KV_REST_API_URL; delete process.env.REDIS_URL;
@@ -264,5 +371,5 @@ test('setup problems are explained without revealing secrets', async () => {
 test('no secret ever appears in a response', async () => {
   const r = await call(session, { cookie: joel });
   const text = JSON.stringify(r.body);
-  for (const s of ['itad-secret-key', 'redis-token', process.env.PASSWORD_HASH_JOEL, 'passwordEnv']) assert.ok(!text.includes(s), s);
+  for (const s of ['itad-secret-key', 'redis-token', process.env.PASSWORD_HASH_JOEL, 'passwordEnv', 'steam-secret-key', 'cron-secret-value', 'discord.com/api']) assert.ok(!text.includes(s), s);
 });

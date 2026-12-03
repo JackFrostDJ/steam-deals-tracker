@@ -70,9 +70,11 @@ async function api(path, opts = {}) {
   return data;
 }
 function toast(msg) {
+  let box = document.getElementById('toasts');
+  if (!box) { box = h('div', { id: 'toasts', class: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
   const t = h('div', { class: 'toast', role: 'status' }, msg);
-  document.body.append(t);
-  setTimeout(() => t.remove(), 3000);
+  box.append(t);
+  setTimeout(() => t.remove(), 3500);
 }
 
 // ---------- data ----------
@@ -172,7 +174,7 @@ function renderLogin(err = '') {
       e.preventDefault();
       try {
         const data = await api('/api/session', { method: 'POST', body: { username: user.value, password: pass.value } });
-        state.user = data.user; state.people = data.people; state.countries = data.countries || [];
+        state.user = data.user; state.people = data.people; state.countries = data.countries || []; state.steamApi = Boolean(data.steamApi);
         render(); loadGames();
       } catch (er) { msg.textContent = er.message; }
     },
@@ -321,7 +323,9 @@ function card(g) {
           g.steamReview != null ? fact('Steam reviews', `${g.steamReview}% positive`) : null,
           fact('Steam sales / year', String(d.saleStarts12m))),
       ] : h('p', { class: 'muted' }, 'No store is selling a Steam key for this game right now.'),
+      priceCompare(g),
       playBlock(g),
+      extras(g),
       h('div', { class: 'foot' },
         h('span', { class: 'row', style: 'gap:10px' },
           h('span', { class: 'row', style: 'gap:8px' }, g.private ? 'Only you can see this'
@@ -350,7 +354,7 @@ function playBlock(g, compact = false) {
   const p = g.play;
   if (!p) return null;
   const selId = `req-${g.key}`;
-  const select = h('select', { id: selId, class: 'reqsel', onchange: (e) => setPlay(g, { requirement: e.target.value === 'auto' ? null : e.target.value }) },
+  const select = h('select', { id: selId, class: 'reqsel', title: p.suggestedReason, onchange: (e) => setPlay(g, { requirement: e.target.value === 'auto' ? null : e.target.value }) },
     h('option', { value: 'auto', selected: !p.custom }, `Auto: ${REQ_LABEL[p.suggested]}`),
     Object.entries(REQ_LABEL)
       .filter(([v]) => v !== 'remoteplay' || p.remotePlayTogether || p.requirement === 'remoteplay')
@@ -359,20 +363,20 @@ function playBlock(g, compact = false) {
     p.players.map((id) => {
       const person = state.people.find((x) => x.id === id) || { id, name: id, color: '#888' };
       const owns = p.owners.includes(id);
-      return h('button', { type: 'button', class: `chip${owns ? ' on' : ''}`, 'aria-pressed': String(owns),
-        onclick: () => setPlay(g, { owners: owns ? p.owners.filter((o) => o !== id) : [...p.owners, id] }) },
+      const fromSteam = (p.autoOwners || []).includes(id);
+      return h('button', { type: 'button', class: `chip${owns ? ' on' : ''}`, 'aria-pressed': String(owns), disabled: fromSteam,
+        title: fromSteam ? 'Found in their Steam library' : null,
+        onclick: () => setPlay(g, { owners: owns ? p.owners.filter((o) => o !== id && !(p.autoOwners || []).includes(o)) : [...p.owners.filter((o) => !(p.autoOwners || []).includes(o)), id] }) },
         avatar(person, 22), ownLabel(person, owns, p.requirement === 'free'),
-        owns ? svg(ICON.check, 14) : null);
+        fromSteam ? h('span', { class: 'steamtag' }, 'Steam') : owns ? svg(ICON.check, 14) : null);
     }));
+  const tags = p.tags?.length ? h('div', { class: 'tags', 'aria-label': 'Steam features' }, p.tags.map((t) => h('span', { class: 'tag' }, t))) : null;
   let hint = null;
   if (p.blocker === 'controller') {
     hint = h('p', { class: 'small warn', style: 'margin:0' }, svg(ICON.pad, 16),
       ' Remote Play needs a controller for the person joining. Switch on “Controller available” at the top once you have one.');
-  } else if (!compact && p.requirement === 'each' && p.remotePlayTogether) {
-    hint = h('p', { class: 'small muted', style: 'margin:0' },
-      state.settings.controllerAvailable
-        ? 'Supports Remote Play Together: pick it above to need only one copy (streamed, so AU ↔ CA lag may be noticeable).'
-        : 'Supports Remote Play Together, but that needs a controller. Turn on “Controller available” to use it.');
+  } else if (p.warning === 'no-online') {
+    hint = h('p', { class: 'small warn', style: 'margin:0' }, '⚠ Steam lists no online play or Remote Play Together, so you may not be able to play this together from different countries.');
   } else if (!compact && p.requirement === 'remoteplay') {
     hint = h('p', { class: 'small muted', style: 'margin:0' }, 'Streamed from the owner’s PC, so AU ↔ CA lag may be noticeable.');
   }
@@ -380,8 +384,65 @@ function playBlock(g, compact = false) {
     h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
       h('strong', { style: 'font-size:14px' }, p.playable ? [svg(ICON.check, 15), ' Playable'] : 'Playability'),
       h('span', { class: `small ${p.playable ? 'okmsg' : 'muted'}` }, p.summary)),
+    tags,
     h('label', { class: 'sr', for: selId }, 'What you need to play together'), select,
     chips, hint);
+}
+
+// Everyone's price in their own store, and who should buy a one-copy game.
+function priceCompare(g) {
+  const list = (g.prices || []).filter((x) => x.available);
+  if (list.length < 2 || g.deal?.free) return null;
+  const fmt = (x) => (x.free ? 'Free' : money(x.current, x.currency));
+  const rows = list.map((x) => {
+    const me = x.userId === state.user.id;
+    const approx = !me && x.inViewerCurrency != null && x.currency !== state.user.currency ? ` ≈ ${money(x.inViewerCurrency)}` : '';
+    return h('span', { class: `pp${g.cheapestFor === x.userId ? ' best' : ''}` },
+      avatar(state.people.find((p) => p.id === x.userId), 18), `${me ? 'You' : x.name}: `, h('strong', {}, fmt(x)), approx,
+      x.onSale ? h('span', { class: 'muted' }, ` (-${x.cut}%)`) : null);
+  });
+  const who = g.cheapestFor ? state.people.find((p) => p.id === g.cheapestFor) : null;
+  return h('div', { class: 'compare' }, h('div', { class: 'row', style: 'gap:6px 16px' }, rows),
+    who ? h('p', { class: 'small okmsg', style: 'margin:0' }, `Cheaper for ${who.id === state.user.id ? 'you' : who.name} to buy — only one copy is needed.`) : null);
+}
+
+// Price alert + notes, folded away so cards stay short.
+function extras(g, { alert = true } = {}) {
+  const d = g.deal || {};
+  const out = [];
+  if (alert && d.available && !d.free) {
+    const id = `tgt-${g.key}`;
+    const inp = h('input', { id, type: 'number', min: '0', step: '0.01', inputmode: 'decimal', placeholder: d.low ? d.low.toFixed(2) : '', value: g.myTarget ?? '' });
+    const save = async (val) => {
+      try {
+        await api('/api/games', { method: 'PATCH', body: { key: g.key, target: val === '' ? null : Number(val) } });
+        toast(val === '' ? 'Alert removed' : `You'll be alerted at ${money(Number(val), d.currency)} or less`);
+        await loadGames();
+      } catch (e) { toast(e.message); }
+    };
+    const hasHook = state.user.alerts?.discord;
+    out.push(h('details', { class: 'extra' },
+      h('summary', {}, '🔔 ', g.myTarget != null ? `Alert at ${money(g.myTarget, d.currency)}` : 'Price alert'),
+      h('form', { class: 'row', style: 'gap:8px;margin-top:10px', onsubmit: (e) => { e.preventDefault(); save(inp.value.trim()); } },
+        h('label', { for: id, class: 'small muted' }, `Alert me at or under (${d.currency || state.user.currency})`), inp,
+        h('button', { class: 'btn', type: 'submit' }, 'Save'),
+        g.myTarget != null ? h('button', { class: 'btn ghost', type: 'button', onclick: () => save('') }, 'Remove') : null),
+      !hasHook ? h('p', { class: 'small warn', style: 'margin:8px 0 0' }, 'Add your Discord webhook in Account to receive alerts.') : null));
+  }
+  const n = g.notes;
+  const ta = h('textarea', { id: `note-${g.key}`, rows: '3', maxlength: '1000', placeholder: g.private ? 'Private note' : 'Shared note, e.g. “wait for the summer sale”' }, n?.text || '');
+  out.push(h('details', { class: 'extra' },
+    h('summary', {}, '📝 ', n?.text ? `Note: ${n.text.length > 40 ? n.text.slice(0, 40) + '…' : n.text}` : 'Add a note'),
+    h('form', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:10px', onsubmit: async (e) => {
+      e.preventDefault();
+      try { await api('/api/games', { method: 'PATCH', body: { key: g.key, notes: ta.value } }); toast('Note saved'); await loadGames(); }
+      catch (er) { toast(er.message); }
+    } },
+      h('label', { class: 'sr', for: `note-${g.key}` }, 'Note'), ta,
+      h('div', { class: 'row', style: 'justify-content:space-between' },
+        n?.text ? h('span', { class: 'small muted' }, `Last edited by ${personName(n.by)} · ${date(n.at)}`) : h('span'),
+        h('button', { class: 'btn', type: 'submit' }, 'Save note')))));
+  return h('div', { class: 'extras' }, out);
 }
 
 function readyCard(g) {
@@ -398,6 +459,7 @@ function readyCard(g) {
     h('div', { class: 'body' },
       h('h3', { style: 'font-size:19px' }, g.title),
       playBlock(g, true),
+      extras(g, { alert: false }),
       h('div', { class: 'foot' },
         h('a', { href: g.deal?.bestUrl || safeUrl(g.itadUrl) || '#', target: '_blank', rel: 'noopener noreferrer' }, 'Open store page'),
         h('a', { href: safeUrl(g.itadUrl) || '#', target: '_blank', rel: 'noopener noreferrer' }, 'IsThereAnyDeal'))));
@@ -584,6 +646,56 @@ function renderAccount() {
       h('button', { type: 'button', class: 'btn ghost', onclick: async () => { await api('/api/session', { method: 'DELETE' }); state.user = null; state.games = []; state.view = 'list'; render(); } }, 'Sign out'),
       sesMsg));
 
+  // Steam library
+  const [steamL, steamI] = input('acc-steam', 'Steam profile link or SteamID', { placeholder: 'https://steamcommunity.com/profiles/7656…', value: u.steamProfile || '', autocomplete: 'off' });
+  const steamMsg = formMsg();
+  const steam = section('Steam library', state.steamApi
+    ? 'Games in your Steam library are ticked as “owned” automatically. Your Steam profile’s Game details must be set to Public.'
+    : 'Automatic ownership is off until STEAM_API_KEY is added in Vercel. You can still link your profile now.',
+    h('form', { class: 'form', onsubmit: async (e) => {
+      e.preventDefault();
+      setMsg(steamMsg, 'Checking…', true);
+      try {
+        const r = await api('/api/account', { method: 'POST', body: { action: 'steam', profile: steamI.value } });
+        applyUser(r.user);
+        const lib = r.library;
+        const msg = !r.steamApi ? 'Linked. Ownership will sync once the Steam API key is set.'
+          : !lib ? 'Linked, but Steam didn’t answer. It will retry on the next refresh.'
+          : lib.visible ? `Linked: found ${lib.count} games in your library.`
+          : 'Linked, but your library is private. Set Steam → Profile → Privacy → Game details to Public.';
+        render(); toast(msg); state.games = []; loadGames();
+      } catch (er) { setMsg(steamMsg, er.message, false); }
+    } }, steamL,
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, u.steamLinked ? 'Update' : 'Link Steam'),
+        u.steamLinked ? h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+          try { const r = await api('/api/account', { method: 'POST', body: { action: 'steam', profile: null } }); applyUser(r.user); render(); toast('Steam unlinked'); state.games = []; loadGames(); }
+          catch (er) { setMsg(steamMsg, er.message, false); }
+        } }, 'Unlink') : null, steamMsg)));
+
+  // Alerts
+  const [hookL, hookI] = input('acc-hook', 'Discord webhook link', { type: 'url', placeholder: u.alerts?.discord ? '•••••• saved — paste a new one to replace' : 'https://discord.com/api/webhooks/…', autocomplete: 'off' });
+  const lowsI = h('input', { id: 'acc-lows', type: 'checkbox', checked: u.alerts?.onLows !== false });
+  const alertMsg = formMsg();
+  const alerts = section('Price alerts', 'Checked once a day. You get a Discord message when a game you still need is at or under your target price (set on each card), or at its all-time low.',
+    h('form', { class: 'form', onsubmit: async (e) => {
+      e.preventDefault();
+      const body = { action: 'alerts', onLows: lowsI.checked };
+      if (hookI.value.trim()) body.discordWebhook = hookI.value.trim();
+      try { const { user } = await api('/api/account', { method: 'POST', body }); applyUser(user); hookI.value = ''; render(); toast('Alert settings saved'); }
+      catch (er) { setMsg(alertMsg, er.message, false); }
+    } }, hookL,
+      h('p', { class: 'small muted', style: 'margin:-6px 0 0' }, 'In Discord: Server settings → Integrations → Webhooks → New webhook → Copy webhook URL. Use a private server or channel just for you.'),
+      h('label', { class: 'row', style: 'gap:10px;min-height:44px;cursor:pointer' }, lowsI, 'Also alert me when a game hits its all-time low'),
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Save alerts'),
+        u.alerts?.discord ? h('button', { class: 'btn', type: 'button', onclick: async () => {
+          try { await api('/api/account', { method: 'POST', body: { action: 'test-alert' } }); setMsg(alertMsg, 'Test sent — check Discord', true); }
+          catch (er) { setMsg(alertMsg, er.message, false); }
+        } }, 'Send test') : null,
+        u.alerts?.discord ? h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+          try { const { user } = await api('/api/account', { method: 'POST', body: { action: 'alerts', discordWebhook: null } }); applyUser(user); render(); toast('Webhook removed'); }
+          catch (er) { setMsg(alertMsg, er.message, false); }
+        } }, 'Remove webhook') : null, alertMsg)));
+
   app.replaceChildren(
     h('header', { class: 'top' },
       h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
@@ -591,14 +703,14 @@ function renderAccount() {
         h('h1', {}, 'Account'),
         h('p', { class: 'muted', style: 'margin:0' }, `Signed in as ${u.name} (${u.username})`)),
       avatar(u, 56)),
-    h('div', { class: 'acctgrid' }, pic, profile, uname, pw, sessions));
+    h('div', { class: 'acctgrid' }, pic, profile, steam, alerts, uname, pw, sessions));
 }
 
 // ---------- boot ----------
 (async () => {
   try {
     const s = await api('/api/session');
-    state.user = s.user; state.people = s.people || []; state.countries = s.countries || [];
+    state.user = s.user; state.people = s.people || []; state.countries = s.countries || []; state.steamApi = Boolean(s.steamApi);
   } catch { /* show login */ }
   render();
   if (state.user) loadGames();

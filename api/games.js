@@ -2,6 +2,8 @@
 //                                         priced for their country
 // POST   /api/games {id, private?}      → add a game (private defaults to false)
 // PATCH  /api/games {key, private}      → make one of your games private or shared again
+// PATCH  /api/games {key, notes: string}                → shared note (private games: just yours)
+// PATCH  /api/games {key, target: number|null}         → your alert price for this game, in your currency
 // PATCH  /api/games {key, play: {requirement?, owners?}} → playability: 'each'|'friendspass'|'remoteplay'|'free'|null (auto), owner ids
 // DELETE /api/games {keys:[]}           → remove one or many games you can see
 
@@ -16,9 +18,8 @@ const validKey = (k) => typeof k === 'string' && k.length <= 120;
 
 export default route(async (req, res, user) => {
   if (req.method === 'GET') {
-    const people = (await allUsers()).map((u) => ({ id: u.id, name: u.name }));
-    const settings = await getSettings();
-    const games = await enrich(await listVisible(user), user, people, settings);
+    const [users, settings] = await Promise.all([allUsers(), getSettings()]);
+    const games = await enrich(await listVisible(user), user, users, settings);
     return send(res, 200, { games, country: user.country, settings });
   }
 
@@ -39,6 +40,8 @@ export default route(async (req, res, user) => {
   if (req.method === 'PATCH') {
     const body = await readBody(req);
     if (body.play !== undefined) return patchPlay(res, user, body);
+    if (body.notes !== undefined) return patchNotes(res, user, body);
+    if (body.target !== undefined) return patchTarget(res, user, body);
     const { key, private: makePrivate } = body;
     if (!validKey(key) || typeof makePrivate !== 'boolean') return send(res, 400, { error: 'Send key and private: true/false' });
     const visible = await listVisible(user);
@@ -83,5 +86,33 @@ async function patchPlay(res, user, { key, play }) {
     next.owners = [...new Set(play.owners)];
   }
   await saveEntry({ ...entry, play: next });
+  return send(res, 200, { ok: true });
+}
+
+async function findVisible(res, user, key) {
+  if (!validKey(key)) { send(res, 400, { error: 'Missing key' }); return null; }
+  const entry = (await listVisible(user)).find((e) => e.key === key);
+  if (!entry) send(res, 404, { error: 'Game not found' });
+  return entry;
+}
+
+async function patchNotes(res, user, { key, notes }) {
+  const text = String(notes ?? '').replace(/\r\n/g, '\n').trim();
+  if (text.length > 1000) return send(res, 400, { error: 'Notes can be up to 1000 characters' });
+  const entry = await findVisible(res, user, key);
+  if (!entry) return;
+  await saveEntry({ ...entry, notes: text ? { text, by: user.id, at: new Date().toISOString() } : null });
+  return send(res, 200, { ok: true });
+}
+
+async function patchTarget(res, user, { key, target }) {
+  if (target !== null && !(typeof target === 'number' && Number.isFinite(target) && target >= 0 && target < 100000)) {
+    return send(res, 400, { error: 'Target must be a price, or empty to remove it' });
+  }
+  const entry = await findVisible(res, user, key);
+  if (!entry) return;
+  const targets = { ...(entry.targets || {}) };
+  if (target === null) delete targets[user.id]; else targets[user.id] = Math.round(target * 100) / 100;
+  await saveEntry({ ...entry, targets });
   return send(res, 200, { ok: true });
 }

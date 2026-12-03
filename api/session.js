@@ -4,7 +4,7 @@
 
 import { route, send, readBody } from './_lib/http.js';
 import {
-  findByUsername, verifyPassword, makeSessionCookie, clearSessionCookie, publicUser, allUsers,
+  findByUsername, verifyPassword, makeSessionCookie, clearSessionCookie, publicUser, selfUser, allUsers,
   tooManyAttempts, recordFailure, clearFailures, COUNTRIES,
 } from './_lib/auth.js';
 
@@ -13,7 +13,7 @@ const countries = Object.entries(COUNTRIES).map(([code, c]) => ({ code, ...c }))
 
 export default route(async (req, res, user) => {
   if (req.method === 'GET') {
-    return send(res, 200, user ? { user: publicUser(user), people: await people(), countries } : { user: null });
+    return send(res, 200, user ? { user: selfUser(user), people: await people(), countries, steamApi: Boolean(process.env.STEAM_API_KEY) } : { user: null });
   }
 
   if (req.method === 'DELETE') {
@@ -31,7 +31,7 @@ export default route(async (req, res, user) => {
       return send(res, 401, { error: 'Wrong username or password' });
     }
     await clearFailures(`login:${ip}`);
-    return send(res, 200, { user: publicUser(candidate), people: await people(), countries }, { 'Set-Cookie': makeSessionCookie(candidate) });
+    return send(res, 200, { user: selfUser(candidate), people: await people(), countries, steamApi: Boolean(process.env.STEAM_API_KEY) }, { 'Set-Cookie': makeSessionCookie(candidate) });
   }
 
   send(res, 405, { error: 'Method not allowed' });

@@ -33,6 +33,7 @@ export default {
     prices: 60 * 60,
     history: 12 * 3600,
     search: 24 * 3600,
+    owned: 6 * 3600, // Steam library ownership
   },
 
   sessionDays: 30,

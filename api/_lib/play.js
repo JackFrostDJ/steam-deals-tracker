@@ -14,12 +14,30 @@ import config from '../../tracker.config.js';
 export const REQUIREMENTS = ['each', 'friendspass', 'remoteplay', 'free'];
 const LEGACY = { one: 'friendspass' }; // older saved value
 
+// Suggestion order: free → Friend's Pass → online play → local-only with Remote Play → nothing online.
 export function suggestRequirement({ deal, steam }) {
   if (deal?.free || steam?.isFree) return { requirement: 'free', reason: 'Free to play on Steam' };
   if (steam?.appid && config.friendsPassAppIds.includes(steam.appid)) {
     return { requirement: 'friendspass', reason: "Has a Friend's Pass: the other person plays free" };
   }
-  return { requirement: 'each', reason: 'Online co-op usually needs a copy each' };
+  if (steam?.hasCategories) {
+    if (steam.online) return { requirement: 'each', reason: 'Has online multiplayer: you each need a copy' };
+    if (steam.remotePlayTogether) return { requirement: 'remoteplay', reason: 'Local co-op only: Remote Play Together is how you play it online' };
+    return { requirement: 'each', reason: 'Steam lists no online play or Remote Play Together', warning: 'no-online' };
+  }
+  return { requirement: 'each', reason: 'Most online co-op needs a copy each' };
+}
+
+// Small facts shown as tags on the card.
+export function coopTags(steam) {
+  if (!steam?.hasCategories) return [];
+  const tags = [];
+  if (steam.onlineCoop) tags.push('Online co-op');
+  else if (steam.onlinePvp) tags.push('Online PvP');
+  if (steam.localCoop) tags.push(steam.online ? 'Local co-op' : 'Local co-op only');
+  if (steam.remotePlayTogether) tags.push('Remote Play Together');
+  if (steam.crossPlatform) tags.push('Cross-platform');
+  return tags;
 }
 
 /**
@@ -29,11 +47,13 @@ export function suggestRequirement({ deal, steam }) {
  * @param {object} args.steam     steam.js details or null
  * @param {Array}  args.people    all users [{id, name}]
  * @param {object} [args.settings] shared settings ({controllerAvailable})
+ * @param {Array}  [args.autoOwners] user ids whose Steam library contains the game
  */
-export function playability({ entry, deal, steam, people, settings = {} }) {
+export function playability({ entry, deal, steam, people, settings = {}, autoOwners = [] }) {
   const players = entry.private ? people.filter((p) => p.id === entry.addedBy) : people;
   const ids = players.map((p) => p.id);
-  const owners = (entry.play?.owners || []).filter((id) => ids.includes(id));
+  const detected = autoOwners.filter((id) => ids.includes(id));
+  const owners = [...new Set([...(entry.play?.owners || []), ...detected])].filter((id) => ids.includes(id));
   const suggested = suggestRequirement({ deal, steam });
   const saved = LEGACY[entry.play?.requirement] || entry.play?.requirement;
   const chosen = REQUIREMENTS.includes(saved) ? saved : null;
@@ -74,6 +94,9 @@ export function playability({ entry, deal, steam, people, settings = {} }) {
     custom: Boolean(chosen),
     suggested: suggested.requirement,
     suggestedReason: suggested.reason,
+    warning: !chosen || chosen === suggested.requirement ? suggested.warning || null : null,
+    tags: coopTags(steam),
+    autoOwners: detected,
     players: ids,
     owners,
     needs,

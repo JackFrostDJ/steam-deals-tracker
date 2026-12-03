@@ -44,6 +44,9 @@ export async function getUser(id) {
     country: saved.country || base.country,
     avatarVersion: saved.avatarVersion || 0,
     sessionVersion: saved.sessionVersion || 0,
+    steamId: saved.steamId || null,
+    discordWebhook: saved.discordWebhook || null,
+    alertOnLows: saved.alertOnLows !== false,
     passwordHash: saved.passwordHash || process.env[base.passwordEnv] || null,
   };
 }
@@ -72,6 +75,16 @@ export function publicUser(u) {
     id: u.id, username: u.username, name: u.name, color: u.color, country: u.country,
     currency: COUNTRIES[u.country]?.currency || 'USD',
     avatarUrl: u.avatarVersion ? `/api/avatar?u=${encodeURIComponent(u.id)}&v=${u.avatarVersion}` : null,
+  };
+}
+
+// Extra fields only the person themselves sees (still no secrets: the webhook is masked).
+export function selfUser(u) {
+  return {
+    ...publicUser(u),
+    steamLinked: Boolean(u.steamId),
+    steamProfile: u.steamId ? `https://steamcommunity.com/profiles/${u.steamId}` : null,
+    alerts: { discord: Boolean(u.discordWebhook), onLows: u.alertOnLows },
   };
 }
 
