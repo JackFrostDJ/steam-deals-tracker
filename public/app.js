@@ -3,7 +3,7 @@
 
 const app = document.getElementById('app');
 const state = {
-  user: null, people: [], countries: [], view: 'list', games: [], loading: false, error: '',
+  user: null, people: [], countries: [], view: 'list', settings: { controllerAvailable: false }, games: [], loading: false, error: '',
   query: '', filter: 'all', sort: 'added',
   selected: new Set(),
   showAdd: false, addQuery: '', addPrivate: false, results: [], searching: false,
@@ -37,6 +37,7 @@ const ICON = {
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  pad: '<path d="M6 11h4M8 9v4"/><circle cx="15.5" cy="10.5" r=".6" fill="currentColor"/><circle cx="17.5" cy="12.5" r=".6" fill="currentColor"/><path d="M17.3 5H6.7a4 4 0 0 0-4 3.6L2 15.4a2.6 2.6 0 0 0 4.7 1.8L8.5 15h7l1.8 2.2a2.6 2.6 0 0 0 4.7-1.8l-.7-6.8A4 4 0 0 0 17.3 5z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
@@ -78,8 +79,9 @@ function toast(msg) {
 async function loadGames() {
   state.loading = true; state.error = ''; render();
   try {
-    const { games } = await api('/api/games');
+    const { games, settings } = await api('/api/games');
     state.games = games;
+    if (settings) state.settings = settings;
     const keys = new Set(games.map((g) => g.key));
     state.selected = new Set([...state.selected].filter((k) => keys.has(k)));
   } catch (e) { state.error = e.message; }
@@ -127,6 +129,16 @@ async function removeGames(keys) {
     toast(keys.length === 1 ? 'Removed' : `Removed ${keys.length} games`);
     await loadGames();
   } catch (e) { toast(e.message); }
+}
+
+async function setController(on, el) {
+  el.disabled = true;
+  try {
+    const { settings } = await api('/api/settings', { method: 'PATCH', body: { controllerAvailable: on } });
+    state.settings = settings;
+    toast(on ? 'Controller on: Remote Play games now count as playable' : 'Controller off: Remote Play no longer counts');
+    await loadGames();
+  } catch (e) { toast(e.message); el.disabled = false; }
 }
 
 async function setPlay(g, play) {
@@ -236,6 +248,10 @@ function renderToolbar() {
       if (allSelected) visible.forEach((g) => state.selected.delete(g.key)); else visible.forEach((g) => state.selected.add(g.key));
       render();
     } }, allSelected ? 'Clear selection' : 'Select all'),
+    h('label', { class: 'switch ctrl', title: 'Shared with everyone. Remote Play Together needs a controller for the person joining.' },
+      h('input', { id: 'ctrl', type: 'checkbox', role: 'switch', checked: state.settings.controllerAvailable, onchange: (e) => setController(e.target.checked, e.target) }),
+      h('span', { class: 'track', 'aria-hidden': 'true' }),
+      svg(ICON.pad, 20), h('span', { style: 'font-weight:600;font-size:14px' }, 'Controller available')),
     h('button', { type: 'button', class: 'btn primary', 'aria-expanded': String(state.showAdd), onclick: () => { state.showAdd = !state.showAdd; render(); if (state.showAdd) document.getElementById('addq')?.focus(); } },
       svg(ICON.plus), state.showAdd ? 'Close' : 'Add game'));
 }
@@ -318,7 +334,8 @@ function card(g) {
 }
 const REQ_LABEL = {
   each: 'Each of us needs a copy',
-  one: "One copy is enough (Friend's Pass / Remote Play)",
+  friendspass: "One copy — Friend's Pass",
+  remoteplay: 'One copy — Remote Play (needs controller)',
   free: 'Free to play',
 };
 
@@ -333,7 +350,9 @@ function playBlock(g, compact = false) {
   const selId = `req-${g.key}`;
   const select = h('select', { id: selId, class: 'reqsel', onchange: (e) => setPlay(g, { requirement: e.target.value === 'auto' ? null : e.target.value }) },
     h('option', { value: 'auto', selected: !p.custom }, `Auto: ${REQ_LABEL[p.suggested]}`),
-    Object.entries(REQ_LABEL).map(([v, l]) => h('option', { value: v, selected: p.custom && p.requirement === v }, l)));
+    Object.entries(REQ_LABEL)
+      .filter(([v]) => v !== 'remoteplay' || p.remotePlayTogether || p.requirement === 'remoteplay')
+      .map(([v, l]) => h('option', { value: v, selected: p.custom && p.requirement === v }, l)));
   const chips = p.requirement === 'free' ? null : h('div', { class: 'row', style: 'gap:8px', role: 'group', 'aria-label': 'Who owns it' },
     p.players.map((id) => {
       const person = state.people.find((x) => x.id === id) || { id, name: id, color: '#888' };
@@ -343,9 +362,18 @@ function playBlock(g, compact = false) {
         avatar(person, 22), ownLabel(person, owns),
         owns ? svg(ICON.check, 14) : null);
     }));
-  const hint = !compact && p.requirement === 'each' && p.remotePlayTogether
-    ? h('p', { class: 'small muted', style: 'margin:0' }, 'Supports Remote Play Together: one copy can work by streaming to the other person, but AU ↔ CA latency may be noticeable.')
-    : null;
+  let hint = null;
+  if (p.blocker === 'controller') {
+    hint = h('p', { class: 'small warn', style: 'margin:0' }, svg(ICON.pad, 16),
+      ' Remote Play needs a controller for the person joining. Switch on “Controller available” at the top once you have one.');
+  } else if (!compact && p.requirement === 'each' && p.remotePlayTogether) {
+    hint = h('p', { class: 'small muted', style: 'margin:0' },
+      state.settings.controllerAvailable
+        ? 'Supports Remote Play Together: pick it above to need only one copy (streamed, so AU ↔ CA lag may be noticeable).'
+        : 'Supports Remote Play Together, but that needs a controller. Turn on “Controller available” to use it.');
+  } else if (!compact && p.requirement === 'remoteplay') {
+    hint = h('p', { class: 'small muted', style: 'margin:0' }, 'Streamed from the owner’s PC, so AU ↔ CA lag may be noticeable.');
+  }
   return h('div', { class: `play${p.playable ? ' ok' : ''}` },
     h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
       h('strong', { style: 'font-size:14px' }, p.playable ? [svg(ICON.check, 15), ' Playable'] : 'Playability'),

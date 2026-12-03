@@ -59,6 +59,7 @@ const games = (await import('../api/games.js')).default;
 const search = (await import('../api/search.js')).default;
 const account = (await import('../api/account.js')).default;
 const avatarRoute = (await import('../api/avatar.js')).default;
+const settingsRoute = (await import('../api/settings.js')).default;
 
 async function call(handler, { method = 'GET', url = '/', body, cookie, origin = 'https://tracker.test' } = {}) {
   const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
@@ -231,6 +232,17 @@ test('playability: mark owners and requirement, playable games keep that state',
   await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: ['rashmi', 'joel'] } }, cookie: joel });
   g = (await call(games, { cookie: rashmi })).body.games.find((x) => x.id === ID);
   assert.equal(g.play.playable, true);
+  // Remote Play: one owner + shared controller setting
+  await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: ['joel'], requirement: 'remoteplay' } }, cookie: joel });
+  g = (await call(games, { cookie: rashmi })).body.games.find((x) => x.id === ID);
+  assert.equal(g.play.playable, false); assert.equal(g.play.blocker, 'controller');
+  assert.equal((await call(settingsRoute, { method: 'PATCH', body: { controllerAvailable: 'yes' }, cookie: rashmi })).statusCode, 400);
+  const st = await call(settingsRoute, { method: 'PATCH', body: { controllerAvailable: true }, cookie: rashmi });
+  assert.equal(st.body.settings.controllerAvailable, true);
+  const after = await call(games, { cookie: joel });
+  assert.equal(after.body.settings.controllerAvailable, true);
+  assert.equal(after.body.games.find((x) => x.id === ID).play.playable, true);
+  await call(settingsRoute, { method: 'PATCH', body: { controllerAvailable: false }, cookie: joel });
   await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: [], requirement: 'free' } }, cookie: joel });
   g = (await call(games, { cookie: joel })).body.games.find((x) => x.id === ID);
   assert.equal(g.play.requirement, 'free'); assert.equal(g.play.playable, true); assert.equal(g.play.custom, true);

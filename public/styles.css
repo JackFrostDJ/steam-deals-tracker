@@ -129,4 +129,8 @@ label.btn { user-select: none; }
 .readysec { display: flex; flex-direction: column; gap: 16px; }
 .readysec > summary { cursor: pointer; padding: 8px 0; list-style-position: outside; }
 .readysec[open] > summary { margin-bottom: 16px; }
+.switch.ctrl { background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 0 14px; height: 48px; gap: 10px; position: relative; }
+.switch.ctrl input:checked ~ svg { color: var(--teal); }
+.warn { color: var(--amber-text); display: flex; gap: 6px; align-items: flex-start; }
+.warn svg { flex-shrink: 0; margin-top: 1px; }
 @media (max-width: 560px) { .wrap { padding: 20px 14px 220px; } .selbar .totals b { font-size: 18px; } }

@@ -73,7 +73,7 @@ function steamKeyShopIds(priceEntry) {
   return [...ids].sort((a, b) => a - b);
 }
 
-export async function enrich(entries, viewer, people) {
+export async function enrich(entries, viewer, people, settings = {}) {
   const country = viewer.country;
   if (entries.length === 0) return [];
   const prices = await getPrices(entries.map((e) => e.id), country);
@@ -102,7 +102,7 @@ export async function enrich(entries, viewer, people) {
       addedBy: e.addedBy,
       addedAt: e.addedAt,
       deal,
-      play: playability({ entry: e, deal, steam, people }),
+      play: playability({ entry: e, deal, steam, people, settings }),
     };
   }));
 }

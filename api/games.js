@@ -2,7 +2,7 @@
 //                                         priced for their country
 // POST   /api/games {id, private?}      → add a game (private defaults to false)
 // PATCH  /api/games {key, private}      → make one of your games private or shared again
-// PATCH  /api/games {key, play: {requirement?, owners?}} → playability: 'each'|'one'|'free'|null (auto), owner ids
+// PATCH  /api/games {key, play: {requirement?, owners?}} → playability: 'each'|'friendspass'|'remoteplay'|'free'|null (auto), owner ids
 // DELETE /api/games {keys:[]}           → remove one or many games you can see
 
 import config from '../tracker.config.js';
@@ -10,14 +10,16 @@ import { route, send, readBody } from './_lib/http.js';
 import { listVisible, enrich, getInfo, saveEntry, removeKeys, countEntries, keyFor, ID_PATTERN } from './_lib/games.js';
 import { allUsers } from './_lib/auth.js';
 import { REQUIREMENTS } from './_lib/play.js';
+import { getSettings } from './_lib/settings.js';
 
 const validKey = (k) => typeof k === 'string' && k.length <= 120;
 
 export default route(async (req, res, user) => {
   if (req.method === 'GET') {
     const people = (await allUsers()).map((u) => ({ id: u.id, name: u.name }));
-    const games = await enrich(await listVisible(user), user, people);
-    return send(res, 200, { games, country: user.country });
+    const settings = await getSettings();
+    const games = await enrich(await listVisible(user), user, people, settings);
+    return send(res, 200, { games, country: user.country, settings });
   }
 
   if (req.method === 'POST') {
