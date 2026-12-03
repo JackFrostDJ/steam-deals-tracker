@@ -219,6 +219,24 @@ test('account: profile, picture, username and password', async () => {
   joel = kept;
 });
 
+test('playability: mark owners and requirement, playable games keep that state', async () => {
+  const ID = '018d937f-0000-7000-8000-000000000003';
+  await call(games, { method: 'POST', body: { id: ID }, cookie: rashmi });
+  let g = (await call(games, { cookie: rashmi })).body.games.find((x) => x.id === ID);
+  assert.equal(g.play.requirement, 'each');
+  assert.equal(g.play.playable, false);
+  assert.equal((await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: ['nobody'] } }, cookie: rashmi })).statusCode, 400);
+  assert.equal((await call(games, { method: 'PATCH', body: { key: g.key, play: { requirement: 'lots' } }, cookie: rashmi })).statusCode, 400);
+  await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: ['rashmi'] } }, cookie: rashmi });
+  await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: ['rashmi', 'joel'] } }, cookie: joel });
+  g = (await call(games, { cookie: rashmi })).body.games.find((x) => x.id === ID);
+  assert.equal(g.play.playable, true);
+  await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: [], requirement: 'free' } }, cookie: joel });
+  g = (await call(games, { cookie: joel })).body.games.find((x) => x.id === ID);
+  assert.equal(g.play.requirement, 'free'); assert.equal(g.play.playable, true); assert.equal(g.play.custom, true);
+  await call(games, { method: 'DELETE', body: { keys: [g.key] }, cookie: joel });
+});
+
 test('setup problems are explained without revealing secrets', async () => {
   const saved = { url: process.env.KV_REST_API_URL, redis: process.env.REDIS_URL };
   delete process.env.KV_REST_API_URL; delete process.env.REDIS_URL;

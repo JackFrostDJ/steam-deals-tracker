@@ -19,6 +19,11 @@ export default {
   // Sale frequency = Steam discounts started in the last 12 months.
   frequency: { high: 6, medium: 3 }, // >= high → High, >= medium → Medium, else Low
 
+  // Steam app ids of games with a Friend's Pass (one owner can invite a friend for free).
+  // Used only to suggest "one copy is enough"; you can always change it per game.
+  // 1426210 = It Takes Two, 2001120 = Split Fiction. Add more as you find them.
+  friendsPassAppIds: [1426210, 2001120],
+
   // A price counts as "near the low" when within this fraction of the all-time low.
   nearLowMargin: 0.10,
 

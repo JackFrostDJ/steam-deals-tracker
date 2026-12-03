@@ -116,4 +116,17 @@ dl.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .flabel .colorin { height: 46px; width: 72px; padding: 4px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg); cursor: pointer; }
 .okmsg { color: var(--teal-text); }
 label.btn { user-select: none; }
+.play { border: 1px solid var(--line-2); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--panel-2); }
+.play.ok { border-color: rgba(60,198,176,.5); }
+.play strong { display: inline-flex; align-items: center; gap: 4px; }
+.reqsel { height: 44px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line-2); padding: 0 10px; width: 100%; }
+.chip { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px 0 6px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg); color: var(--muted); font-weight: 600; font-size: 13px; cursor: pointer; }
+.chip .avatar { border-width: 0; }
+.chip.on { border-color: var(--teal); color: var(--text); background: rgba(60,198,176,.12); }
+.badge.free, .badge.ok { background: var(--teal); color: #062019; display: inline-flex; align-items: center; gap: 2px; }
+.card.ready .thumb { aspect-ratio: 460 / 160; }
+.sechead { font-size: 22px; margin: 8px 0 0; }
+.readysec { display: flex; flex-direction: column; gap: 16px; }
+.readysec > summary { cursor: pointer; padding: 8px 0; list-style-position: outside; }
+.readysec[open] > summary { margin-bottom: 16px; }
 @media (max-width: 560px) { .wrap { padding: 20px 14px 220px; } .selbar .totals b { font-size: 18px; } }

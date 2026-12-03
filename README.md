@@ -8,6 +8,7 @@ A shared Steam game deal tracker for Joel and Rashmi, powered by the
 - Search IsThereAnyDeal and add games, remove one or many at once, and select games to compare what they'd cost together.
 - Separate logins for each person; "Added by" is recorded automatically.
 - **Account settings** (Account button, top right): profile picture, display name, colour, country/currency, username and password, plus "sign out other devices".
+- **Playability:** each game says what you need to play together: *each needs a copy*, *one copy is enough* (Friend's Pass / Remote Play Together) or *free to play*. It's suggested automatically (free games from Steam, Friend's Pass games from `friendsPassAppIds` in `tracker.config.js`) and you can override it. Mark who owns it; once the requirement is met the game moves to **Ready to play**, where prices are hidden and it's left out of totals.
 - **Private games:** switch on *Private* when adding (off by default), or use *Make private* / *Share* on any card you added. A private game is visible only to you: it is hidden from the other person's list, totals and search, and they can't delete or change it. Both of you can privately track the same game.
 
 ## How secrets are kept safe
@@ -55,7 +56,7 @@ Rashmi can also run `npm run hash-password` herself and send you only the hash, 
 
 ## How the numbers are worked out
 
-- **Current price:** cheapest current deal among stores whose DRM is Steam.
+- **Current price:** cheapest current deal among stores whose DRM is Steam (Steam's own store always counts). If IsThereAnyDeal lists no Steam-key store, the price comes straight from Steam's public store API in your region; games Steam marks as free show as *Free to play*.
 - **Regular price / discount:** relative to Steam's own regular price.
 - **All-time low:** lowest of those stores' recorded lows and the price history log.
 - **Sale frequency:** number of Steam sales that *started* in the last 12 months: High ≥ 6, Medium ≥ 3, else Low.

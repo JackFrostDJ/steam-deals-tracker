@@ -7,7 +7,9 @@
 import config from '../../tracker.config.js';
 import { redis, cached, getJSON, setJSON } from './redis.js';
 import { gameInfo, gamePrices, gameHistory } from './itad.js';
-import { summarize, pickThumbnail } from './deals.js';
+import { summarize, pickThumbnail, isSteamDrm } from './deals.js';
+import { steamAppId, steamDetails } from './steam.js';
+import { playability } from './play.js';
 
 const LIST_KEY = 'tracker:games';
 export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -66,12 +68,13 @@ async function getPrices(ids, country) {
 function steamKeyShopIds(priceEntry) {
   const ids = new Set([config.steamShopId]);
   for (const d of priceEntry?.deals || []) {
-    if (d.drm?.some((x) => x.id === config.steamDrmId) && d.shop?.id != null) ids.add(d.shop.id);
+    if (isSteamDrm(d, config) && d.shop?.id != null) ids.add(d.shop.id);
   }
   return [...ids].sort((a, b) => a - b);
 }
 
-export async function enrich(entries, country) {
+export async function enrich(entries, viewer, people) {
+  const country = viewer.country;
   if (entries.length === 0) return [];
   const prices = await getPrices(entries.map((e) => e.id), country);
   return Promise.all(entries.map(async (e) => {
@@ -82,7 +85,8 @@ export async function enrich(entries, country) {
       cached(`cache:history:${country}:${e.id}:${shops.join('-')}`, config.cacheSeconds.history,
         () => gameHistory(e.id, country, shops)).catch(() => []),
     ]);
-    const deal = summarize({ priceEntry, history: Array.isArray(history) ? history : [], config });
+    const steam = await steamDetails(steamAppId(info, priceEntry), country);
+    const deal = summarize({ priceEntry, history: Array.isArray(history) ? history : [], steam, config });
     const review = Array.isArray(info?.reviews) ? info.reviews.find((r) => /steam/i.test(r?.source || '')) : null;
     return {
       key: e.key,
@@ -98,6 +102,7 @@ export async function enrich(entries, country) {
       addedBy: e.addedBy,
       addedAt: e.addedAt,
       deal,
+      play: playability({ entry: e, deal, steam, people }),
     };
   }));
 }

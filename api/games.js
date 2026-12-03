@@ -2,17 +2,21 @@
 //                                         priced for their country
 // POST   /api/games {id, private?}      → add a game (private defaults to false)
 // PATCH  /api/games {key, private}      → make one of your games private or shared again
+// PATCH  /api/games {key, play: {requirement?, owners?}} → playability: 'each'|'one'|'free'|null (auto), owner ids
 // DELETE /api/games {keys:[]}           → remove one or many games you can see
 
 import config from '../tracker.config.js';
 import { route, send, readBody } from './_lib/http.js';
 import { listVisible, enrich, getInfo, saveEntry, removeKeys, countEntries, keyFor, ID_PATTERN } from './_lib/games.js';
+import { allUsers } from './_lib/auth.js';
+import { REQUIREMENTS } from './_lib/play.js';
 
 const validKey = (k) => typeof k === 'string' && k.length <= 120;
 
 export default route(async (req, res, user) => {
   if (req.method === 'GET') {
-    const games = await enrich(await listVisible(user), user.country);
+    const people = (await allUsers()).map((u) => ({ id: u.id, name: u.name }));
+    const games = await enrich(await listVisible(user), user, people);
     return send(res, 200, { games, country: user.country });
   }
 
@@ -31,7 +35,9 @@ export default route(async (req, res, user) => {
   }
 
   if (req.method === 'PATCH') {
-    const { key, private: makePrivate } = await readBody(req);
+    const body = await readBody(req);
+    if (body.play !== undefined) return patchPlay(res, user, body);
+    const { key, private: makePrivate } = body;
     if (!validKey(key) || typeof makePrivate !== 'boolean') return send(res, 400, { error: 'Send key and private: true/false' });
     const visible = await listVisible(user);
     const entry = visible.find((e) => e.key === key);
@@ -57,3 +63,23 @@ export default route(async (req, res, user) => {
 
   send(res, 405, { error: 'Method not allowed' }, { Allow: 'GET, POST, PATCH, DELETE' });
 });
+
+// Anyone who can see a game can mark ownership and the requirement (it's a shared fact).
+async function patchPlay(res, user, { key, play }) {
+  if (!validKey(key) || !play || typeof play !== 'object') return send(res, 400, { error: 'Send key and play: {...}' });
+  const entry = (await listVisible(user)).find((e) => e.key === key);
+  if (!entry) return send(res, 404, { error: 'Game not found' });
+  const next = { ...(entry.play || {}) };
+  if ('requirement' in play) {
+    if (play.requirement !== null && !REQUIREMENTS.includes(play.requirement)) return send(res, 400, { error: 'Unknown requirement' });
+    next.requirement = play.requirement;
+  }
+  if ('owners' in play) {
+    const ids = new Set(config.users.map((u) => u.id));
+    if (!Array.isArray(play.owners) || !play.owners.every((o) => ids.has(o))) return send(res, 400, { error: 'Unknown owner' });
+    if (entry.private && play.owners.some((o) => o !== entry.addedBy)) return send(res, 400, { error: 'Private games only have one player' });
+    next.owners = [...new Set(play.owners)];
+  }
+  await saveEntry({ ...entry, play: next });
+  return send(res, 200, { ok: true });
+}

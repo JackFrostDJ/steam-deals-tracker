@@ -4,8 +4,11 @@
 const amount = (p) => (p && typeof p.amount === 'number' ? p.amount : null);
 const ts = (t) => (t ? new Date(t).getTime() : NaN);
 
-export function isSteamDrm(deal, steamDrmId) {
-  return Array.isArray(deal?.drm) && deal.drm.some((d) => d && d.id === steamDrmId);
+// A deal counts if it activates on Steam: Steam's own store always does (IsThereAnyDeal
+// often leaves its DRM list empty), other stores must list Steam DRM.
+export function isSteamDrm(deal, config) {
+  if (deal?.shop?.id === config.steamShopId) return true;
+  return Array.isArray(deal?.drm) && deal.drm.some((d) => d && d.id === config.steamDrmId);
 }
 
 export function pickThumbnail(assets = {}) {
@@ -37,11 +40,30 @@ export function frequencyLabel(starts, { high, medium }) {
  * @param {object} args
  * @param {object} args.priceEntry  one element of /games/prices/v3
  * @param {Array}  args.history     /games/history/v2 rows (already limited to Steam-key shops)
+ * @param {object} [args.steam]     Steam store details (steam.js) — fallback price and free flag
  * @param {object} args.config      tracker.config.js
  * @param {number} [args.now]
  */
-export function summarize({ priceEntry, history = [], config, now = Date.now() }) {
-  const deals = (priceEntry?.deals || []).filter((d) => isSteamDrm(d, config.steamDrmId) && amount(d.price) != null);
+export function summarize({ priceEntry, history = [], steam = null, config, now = Date.now() }) {
+  if (steam?.isFree) {
+    return {
+      available: true, free: true, currency: steam.price?.currency || null, current: 0, regular: 0, cut: 0,
+      onSale: false, low: 0, lowCut: 0, lowDate: null, lastDiscountDate: null, saleStarts12m: 0,
+      frequency: 'Low', nearLow: true, verdict: 'Free to play', bestShop: 'Steam',
+      bestUrl: `https://store.steampowered.com/app/${steam.appid}/`, voucher: null,
+    };
+  }
+
+  let deals = (priceEntry?.deals || []).filter((d) => isSteamDrm(d, config) && amount(d.price) != null);
+
+  // Nothing on IsThereAnyDeal that activates on Steam: use Steam's own store price.
+  if (deals.length === 0 && steam?.price) {
+    const P = (n) => ({ amount: n, currency: steam.price.currency });
+    deals = [{
+      shop: { id: config.steamShopId, name: 'Steam' }, price: P(steam.price.current), regular: P(steam.price.regular),
+      cut: steam.price.cut, storeLow: null, drm: [], url: `https://store.steampowered.com/app/${steam.appid}/`,
+    }];
+  }
   if (deals.length === 0) {
     return { available: false };
   }
@@ -52,6 +74,9 @@ export function summarize({ priceEntry, history = [], config, now = Date.now() }
   const current = amount(best.price);
   const currency = best.price.currency;
   const cut = regular > 0 ? Math.max(0, Math.round((1 - current / regular) * 100)) : 0;
+  if (current === 0 && regular === 0) {
+    return { ...summarize({ steam: { isFree: true, appid: steam?.appid, price: null }, config }), currency, bestShop: best.shop?.name || 'Steam' };
+  }
 
   // All-time low across Steam-key stores: the lower of the stores' own lows and the history log.
   const storeLows = deals.map((d) => amount(d.storeLow)).filter((n) => n != null);

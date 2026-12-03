@@ -37,6 +37,7 @@ const ICON = {
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
 };
@@ -128,6 +129,16 @@ async function removeGames(keys) {
   } catch (e) { toast(e.message); }
 }
 
+async function setPlay(g, play) {
+  try {
+    await api('/api/games', { method: 'PATCH', body: { key: g.key, play } });
+    const before = g.play.playable;
+    await loadGames();
+    const now = state.games.find((x) => x.key === g.key);
+    if (now && now.play.playable !== before) toast(now.play.playable ? `${g.title} is playable — moved to Ready to play` : `${g.title} moved back to the buying list`);
+  } catch (e) { toast(e.message); }
+}
+
 async function setPrivate(g, makePrivate, btn) {
   btn.disabled = true;
   try {
@@ -164,9 +175,21 @@ function renderLogin(err = '') {
   user.focus();
 }
 
-function computeView() {
+const isReady = (g) => Boolean(g.play?.playable);
+const toBuy = () => state.games.filter((g) => !isReady(g));
+
+function searchMatch(g) {
   const q = state.query.trim().toLowerCase();
-  let list = state.games.filter((g) => !q || g.title.toLowerCase().includes(q));
+  return !q || g.title.toLowerCase().includes(q);
+}
+
+function readyView() {
+  return state.games.filter((g) => isReady(g) && searchMatch(g) && (state.filter !== 'private' || g.private) && (state.filter !== 'shared' || !g.private))
+    .sort((a, b) => a.title.localeCompare(b.title));
+}
+
+function computeView() {
+  let list = toBuy().filter(searchMatch);
   if (state.filter === 'sale') list = list.filter((g) => g.deal?.onSale);
   if (state.filter === 'low') list = list.filter((g) => g.deal?.nearLow);
   if (state.filter === 'private') list = list.filter((g) => g.private);
@@ -180,15 +203,16 @@ function computeView() {
   return [...list].sort(by);
 }
 
-function sum(games, key) { return games.reduce((t, g) => t + (g.deal?.available ? g.deal[key] : 0), 0); }
+function sum(games, key) { return games.reduce((t, g) => t + (g.deal?.available && !g.deal.free ? g.deal[key] : 0), 0); }
 
 function renderStats() {
-  const g = state.games;
+  const g = toBuy();
+  const ready = state.games.length - g.length;
   const total = sum(g, 'current'), full = sum(g, 'regular');
   const tile = (label, value, color, sub) => h('div', { class: 'stat' },
     h('span', { class: 'small muted' }, label), h('b', { style: color ? `color:${color}` : '' }, value), sub && h('span', { class: 'small muted' }, sub));
   return h('section', { class: 'stats', 'aria-label': 'Summary' },
-    tile('Games tracked', g.length),
+    tile('Still to buy', g.length, null, `${ready} ready to play`),
     tile('On sale right now', g.filter((x) => x.deal?.onSale).length, 'var(--amber)'),
     tile('Near their all-time low', g.filter((x) => x.deal?.nearLow).length, 'var(--teal)'),
     tile('Buy the lot today', money(total), null, `saving ${money(full - total)} vs full price`));
@@ -196,7 +220,7 @@ function renderStats() {
 
 function renderToolbar() {
   const filters = [['all', 'All'], ['sale', 'On sale'], ['low', 'Near lowest'], ['shared', 'Shared'], ['private', 'Private']];
-  const visible = computeView();
+  const visible = [...computeView(), ...readyView()];
   const allSelected = visible.length > 0 && visible.every((g) => state.selected.has(g.key));
   return h('div', { class: 'row toolbar' },
     h('label', { class: 'field', for: 'q' }, svg(ICON.search), h('span', { class: 'sr' }, 'Search your list'),
@@ -261,12 +285,12 @@ function card(g) {
         h('span', {}, sel ? 'Selected' : 'Select'), h('span', { class: 'sr' }, g.title)),
       h('button', { type: 'button', class: 'iconbtn', 'aria-label': `Remove ${g.title}`, onclick: () => removeGames([g.key]) }, svg(ICON.trash)),
       g.private ? h('span', { class: 'privbadge' }, svg(ICON.lock, 14), 'Private') : null,
-      d.onSale ? h('span', { class: 'badge' }, `-${d.cut}%`) : null),
+      d.onSale ? h('span', { class: 'badge' }, `-${d.cut}%`) : d.free ? h('span', { class: 'badge free' }, 'Free') : null),
     h('div', { class: 'body' },
       h('div', { class: 'titlerow' },
         h('div', { style: 'min-width:0' }, h('h3', { style: 'font-size:21px' }, g.title), meta && h('span', { class: 'small muted' }, meta)),
-        d.available ? h('span', { class: `pill ${d.frequency}`, title: `${d.saleStarts12m} Steam sales in the last 12 months` }, `${d.frequency} sale freq.`) : null),
-      d.available ? [
+        d.available && !d.free ? h('span', { class: `pill ${d.frequency}`, title: `${d.saleStarts12m} Steam sales in the last 12 months` }, `${d.frequency} sale freq.`) : null),
+      d.free ? h('p', { class: 'verdict good', style: 'margin:0' }, 'Free to play on Steam') : d.available ? [
         h('div', { class: 'price' }, h('span', { class: 'now' }, dm(d.current)), d.onSale ? h('s', {}, dm(d.regular)) : null,
           h('span', { class: `verdict ${verdictClass}` }, d.verdict)),
         h('div', {}, h('div', { class: 'bar', role: 'img', 'aria-label': `Price is ${barPct}% of the way from all-time low to full price` }, h('span', { style: `width:${barPct}%` })),
@@ -281,6 +305,7 @@ function card(g) {
           g.steamReview != null ? fact('Steam reviews', `${g.steamReview}% positive`) : null,
           fact('Steam sales / year', String(d.saleStarts12m))),
       ] : h('p', { class: 'muted' }, 'No store is selling a Steam key for this game right now.'),
+      playBlock(g),
       h('div', { class: 'foot' },
         h('span', { class: 'row', style: 'gap:10px' },
           h('span', { class: 'row', style: 'gap:8px' }, g.private ? 'Only you can see this'
@@ -291,6 +316,63 @@ function card(g) {
           d.bestUrl ? h('a', { href: d.bestUrl, target: '_blank', rel: 'noopener noreferrer' }, `Buy at ${d.bestShop}`) : null,
           h('a', { href: safeUrl(g.itadUrl) || '#', target: '_blank', rel: 'noopener noreferrer' }, 'IsThereAnyDeal')))));
 }
+const REQ_LABEL = {
+  each: 'Each of us needs a copy',
+  one: "One copy is enough (Friend's Pass / Remote Play)",
+  free: 'Free to play',
+};
+
+function ownLabel(person, owns) {
+  if (person.id === state.user.id) return owns ? 'You own it' : "You don't own it";
+  return owns ? `${person.name} owns it` : `${person.name} doesn't own it`;
+}
+
+function playBlock(g, compact = false) {
+  const p = g.play;
+  if (!p) return null;
+  const selId = `req-${g.key}`;
+  const select = h('select', { id: selId, class: 'reqsel', onchange: (e) => setPlay(g, { requirement: e.target.value === 'auto' ? null : e.target.value }) },
+    h('option', { value: 'auto', selected: !p.custom }, `Auto: ${REQ_LABEL[p.suggested]}`),
+    Object.entries(REQ_LABEL).map(([v, l]) => h('option', { value: v, selected: p.custom && p.requirement === v }, l)));
+  const chips = p.requirement === 'free' ? null : h('div', { class: 'row', style: 'gap:8px', role: 'group', 'aria-label': 'Who owns it' },
+    p.players.map((id) => {
+      const person = state.people.find((x) => x.id === id) || { id, name: id, color: '#888' };
+      const owns = p.owners.includes(id);
+      return h('button', { type: 'button', class: `chip${owns ? ' on' : ''}`, 'aria-pressed': String(owns),
+        onclick: () => setPlay(g, { owners: owns ? p.owners.filter((o) => o !== id) : [...p.owners, id] }) },
+        avatar(person, 22), ownLabel(person, owns),
+        owns ? svg(ICON.check, 14) : null);
+    }));
+  const hint = !compact && p.requirement === 'each' && p.remotePlayTogether
+    ? h('p', { class: 'small muted', style: 'margin:0' }, 'Supports Remote Play Together: one copy can work by streaming to the other person, but AU ↔ CA latency may be noticeable.')
+    : null;
+  return h('div', { class: `play${p.playable ? ' ok' : ''}` },
+    h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
+      h('strong', { style: 'font-size:14px' }, p.playable ? [svg(ICON.check, 15), ' Playable'] : 'Playability'),
+      h('span', { class: `small ${p.playable ? 'okmsg' : 'muted'}` }, p.summary)),
+    h('label', { class: 'sr', for: selId }, 'What you need to play together'), select,
+    chips, hint);
+}
+
+function readyCard(g) {
+  const sel = state.selected.has(g.key);
+  const thumb = safeUrl(g.thumbnail);
+  return h('article', { class: `card ready${sel ? ' selected' : ''}${g.private ? ' private' : ''}` },
+    h('div', { class: 'thumb' },
+      thumb ? img(thumb, `${g.title} banner`, initials(g.title)) : h('span', { class: 'ph' }, initials(g.title)),
+      h('label', { class: 'pick' }, h('input', { type: 'checkbox', checked: sel, onchange: (e) => { e.target.checked ? state.selected.add(g.key) : state.selected.delete(g.key); render(); } }),
+        h('span', {}, sel ? 'Selected' : 'Select'), h('span', { class: 'sr' }, g.title)),
+      h('button', { type: 'button', class: 'iconbtn', 'aria-label': `Remove ${g.title}`, onclick: () => removeGames([g.key]) }, svg(ICON.trash)),
+      g.private ? h('span', { class: 'privbadge' }, svg(ICON.lock, 14), 'Private') : null,
+      h('span', { class: 'badge ok' }, svg(ICON.check, 14), ' Playable')),
+    h('div', { class: 'body' },
+      h('h3', { style: 'font-size:19px' }, g.title),
+      playBlock(g, true),
+      h('div', { class: 'foot' },
+        h('a', { href: g.deal?.bestUrl || safeUrl(g.itadUrl) || '#', target: '_blank', rel: 'noopener noreferrer' }, 'Open store page'),
+        h('a', { href: safeUrl(g.itadUrl) || '#', target: '_blank', rel: 'noopener noreferrer' }, 'IsThereAnyDeal'))));
+}
+
 const fact = (dt, dd) => h('div', {}, h('dt', {}, dt), h('dd', {}, dd));
 
 function renderList() {
@@ -299,22 +381,34 @@ function renderList() {
   const view = computeView();
   if (state.loading && !state.games.length) return holder.replaceChildren(h('p', { class: 'empty' }, 'Fetching prices…'));
   if (state.error) return holder.replaceChildren(h('p', { class: 'empty error' }, state.error));
-  if (!view.length) return holder.replaceChildren(h('p', { class: 'empty' }, state.games.length ? 'Nothing matches. Clear the search or filter.' : 'Your list is empty. Use “Add game” to start.'));
-  holder.replaceChildren(h('section', { class: 'grid', 'aria-label': 'Tracked games' }, view.map(card)));
+  const ready = readyView();
+  if (!state.games.length) return holder.replaceChildren(h('p', { class: 'empty' }, 'Your list is empty. Use “Add game” to start.'));
+  holder.replaceChildren(
+    h('h2', { class: 'sechead' }, `To buy (${view.length})`),
+    view.length ? h('section', { class: 'grid', 'aria-label': 'Games to buy' }, view.map(card))
+      : h('p', { class: 'empty' }, toBuy().length ? 'Nothing matches. Clear the search or filter.' : 'Nothing left to buy. Everything on your list is playable!'),
+    h('details', { class: 'readysec', open: state.readyOpen !== false, ontoggle: (e) => { state.readyOpen = e.currentTarget.open; } },
+      h('summary', {}, h('h2', { class: 'sechead', style: 'display:inline' }, `Ready to play (${ready.length})`),
+        h('span', { class: 'small muted' }, ' — everyone who needs a copy has one, so prices are hidden')),
+      ready.length ? h('section', { class: 'grid', 'aria-label': 'Ready to play' }, ready.map(readyCard))
+        : h('p', { class: 'empty' }, 'Mark who owns a game and it will move here once you can both play it.')));
 }
 
 function selectionBar() {
   const picked = state.games.filter((g) => state.selected.has(g.key));
   if (!picked.length) return null;
-  const today = sum(picked, 'current'), full = sum(picked, 'regular'), lows = sum(picked, 'low');
-  const unpriced = picked.filter((g) => !g.deal?.available).length;
+  const buying = picked.filter((g) => !isReady(g));
+  const today = sum(buying, 'current'), full = sum(buying, 'regular'), lows = sum(buying, 'low');
+  const unpriced = buying.filter((g) => !g.deal?.available).length;
+  const readyPicked = picked.length - buying.length;
   return h('aside', { class: 'selbar', 'aria-label': 'Selected games' },
     h('div', { class: 'totals' },
       h('div', {}, h('span', { class: 'small muted' }, `${picked.length} selected — cost today`), h('b', {}, money(today))),
       h('div', {}, h('span', { class: 'small muted' }, 'You save'), h('b', { style: 'color:var(--amber)' }, money(full - today))),
       h('div', {}, h('span', { class: 'small muted' }, 'At all-time lows'), h('b', { style: 'color:var(--teal)' }, money(lows))),
       h('div', {}, h('span', { class: 'small muted' }, 'Full price'), h('b', {}, money(full))),
-      unpriced ? h('span', { class: 'small muted', style: 'align-self:center' }, `${unpriced} without a Steam price not counted`) : null),
+      unpriced || readyPicked ? h('span', { class: 'small muted', style: 'align-self:center' },
+        [unpriced ? `${unpriced} without a Steam price` : null, readyPicked ? `${readyPicked} already playable` : null].filter(Boolean).join(' · ') + ' not counted') : null),
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'btn ghost', onclick: () => { state.selected.clear(); render(); } }, 'Clear'),
       h('button', { type: 'button', class: 'btn danger', onclick: () => removeGames([...state.selected]) }, svg(ICON.trash), `Delete ${picked.length}`)));

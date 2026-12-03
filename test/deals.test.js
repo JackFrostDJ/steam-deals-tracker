@@ -79,3 +79,32 @@ test('rejects non-https buy links and picks a banner thumbnail', () => {
   assert.equal(pickThumbnail({ boxart: 'b', banner400: 'x' }), 'x');
   assert.equal(pickThumbnail({}), null);
 });
+
+test("Steam's own store counts even when its DRM list is empty", () => {
+  const r = summarize({ config, now: NOW, priceEntry: { deals: [
+    deal(61, 'Steam', 13.48, 22.45, { drm: [], storeLow: 11.22 }),
+    deal(16, 'Epic', 5, 22.45, { drm: [{ id: 99 }] }),
+  ] } });
+  assert.equal(r.available, true);
+  assert.equal(r.bestShop, 'Steam');
+  assert.equal(r.current, 13.48);
+});
+
+test('falls back to the Steam store price when no Steam-key store is listed', () => {
+  const steam = { appid: 413150, isFree: false, price: { currency: 'CAD', current: 10.49, regular: 17.49, cut: 40 } };
+  const r = summarize({ config, now: NOW, steam, priceEntry: { deals: [deal(16, 'Epic', 5, 17.49, { drm: [{ id: 99 }] })] } });
+  assert.equal(r.available, true);
+  assert.equal(r.currency, 'CAD');
+  assert.equal(r.current, 10.49);
+  assert.equal(r.cut, 40);
+  assert.equal(r.bestUrl, 'https://store.steampowered.com/app/413150/');
+});
+
+test('free games are free, not unavailable', () => {
+  const r = summarize({ config, steam: { appid: 570, isFree: true, price: null }, priceEntry: { deals: [] } });
+  assert.equal(r.available, true);
+  assert.equal(r.free, true);
+  assert.equal(r.verdict, 'Free to play');
+  const zero = summarize({ config, priceEntry: { deals: [deal(61, 'Steam', 0, 0, { drm: [] })] } });
+  assert.equal(zero.free, true);
+});
