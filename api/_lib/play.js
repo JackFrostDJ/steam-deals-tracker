@@ -6,7 +6,7 @@
 //   'remoteplay'  → one copy, streamed with Steam Remote Play Together.
 //                   The guest needs a controller, so this only counts when the shared
 //                   "Controller available" setting is on.
-//   'free'        → free to play, nobody needs to buy
+//   'free'        → free to play: nobody buys, but each player must add it to their library
 // owners: user ids marked as owning it. A private game only involves its owner.
 
 import config from '../../tracker.config.js';
@@ -47,8 +47,12 @@ export function playability({ entry, deal, steam, people, settings = {} }) {
   let summary;
 
   if (requirement === 'free') {
-    playable = true;
-    summary = 'Free to play — just download it';
+    // Nothing to buy, but each player still has to add it to their library.
+    needs = ids.filter((id) => !owners.includes(id));
+    playable = needs.length === 0;
+    summary = playable ? 'Everyone has it'
+      : needs.length === ids.length ? (ids.length > 1 ? 'Free — you each need to add it to your library' : 'Free — add it to your library')
+      : `Free — ${needs.map(name).join(' and ')} still ${needs.length === 1 ? 'needs' : 'need'} to add it`;
   } else if (requirement === 'friendspass' || requirement === 'remoteplay') {
     const owned = owners.length >= 1;
     if (requirement === 'remoteplay' && !controller && players.length > 1) blocker = 'controller';

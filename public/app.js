@@ -339,8 +339,10 @@ const REQ_LABEL = {
   free: 'Free to play',
 };
 
-function ownLabel(person, owns) {
-  if (person.id === state.user.id) return owns ? 'You own it' : "You don't own it";
+function ownLabel(person, owns, free) {
+  const me = person.id === state.user.id;
+  if (free) return me ? (owns ? 'You have it' : "You don't have it") : (owns ? `${person.name} has it` : `${person.name} doesn't have it`);
+  if (me) return owns ? 'You own it' : "You don't own it";
   return owns ? `${person.name} owns it` : `${person.name} doesn't own it`;
 }
 
@@ -353,13 +355,13 @@ function playBlock(g, compact = false) {
     Object.entries(REQ_LABEL)
       .filter(([v]) => v !== 'remoteplay' || p.remotePlayTogether || p.requirement === 'remoteplay')
       .map(([v, l]) => h('option', { value: v, selected: p.custom && p.requirement === v }, l)));
-  const chips = p.requirement === 'free' ? null : h('div', { class: 'row', style: 'gap:8px', role: 'group', 'aria-label': 'Who owns it' },
+  const chips = h('div', { class: 'row', style: 'gap:8px', role: 'group', 'aria-label': 'Who owns it' },
     p.players.map((id) => {
       const person = state.people.find((x) => x.id === id) || { id, name: id, color: '#888' };
       const owns = p.owners.includes(id);
       return h('button', { type: 'button', class: `chip${owns ? ' on' : ''}`, 'aria-pressed': String(owns),
         onclick: () => setPlay(g, { owners: owns ? p.owners.filter((o) => o !== id) : [...p.owners, id] }) },
-        avatar(person, 22), ownLabel(person, owns),
+        avatar(person, 22), ownLabel(person, owns, p.requirement === 'free'),
         owns ? svg(ICON.check, 14) : null);
     }));
   let hint = null;
@@ -417,7 +419,7 @@ function renderList() {
       : h('p', { class: 'empty' }, toBuy().length ? 'Nothing matches. Clear the search or filter.' : 'Nothing left to buy. Everything on your list is playable!'),
     h('details', { class: 'readysec', open: state.readyOpen !== false, ontoggle: (e) => { state.readyOpen = e.currentTarget.open; } },
       h('summary', {}, h('h2', { class: 'sechead', style: 'display:inline' }, `Ready to play (${ready.length})`),
-        h('span', { class: 'small muted' }, ' — everyone who needs a copy has one, so prices are hidden')),
+        h('span', { class: 'small muted' }, ' — everyone who needs it has it, so prices are hidden')),
       ready.length ? h('section', { class: 'grid', 'aria-label': 'Ready to play' }, ready.map(readyCard))
         : h('p', { class: 'empty' }, 'Mark who owns a game and it will move here once you can both play it.')));
 }

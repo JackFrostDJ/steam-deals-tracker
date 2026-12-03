@@ -245,7 +245,10 @@ test('playability: mark owners and requirement, playable games keep that state',
   await call(settingsRoute, { method: 'PATCH', body: { controllerAvailable: false }, cookie: joel });
   await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: [], requirement: 'free' } }, cookie: joel });
   g = (await call(games, { cookie: joel })).body.games.find((x) => x.id === ID);
-  assert.equal(g.play.requirement, 'free'); assert.equal(g.play.playable, true); assert.equal(g.play.custom, true);
+  assert.equal(g.play.requirement, 'free'); assert.equal(g.play.playable, false); assert.equal(g.play.custom, true);
+  await call(games, { method: 'PATCH', body: { key: g.key, play: { owners: ['joel', 'rashmi'] } }, cookie: rashmi });
+  g = (await call(games, { cookie: joel })).body.games.find((x) => x.id === ID);
+  assert.equal(g.play.playable, true);
   await call(games, { method: 'DELETE', body: { keys: [g.key] }, cookie: joel });
 });
 

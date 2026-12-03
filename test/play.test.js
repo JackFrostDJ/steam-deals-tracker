@@ -23,8 +23,14 @@ test("Friend's Pass games suggest one copy; one owner is enough", () => {
   assert.equal(p.playable, true); assert.match(p.summary, /Rashmi owns it/);
 });
 
-test('free games are playable without owners; manual choice overrides the suggestion', () => {
-  assert.equal(playability({ entry: {}, deal: { free: true }, steam: null, people }).playable, true);
+test('free games still need everyone to have them; manual choice overrides the suggestion', () => {
+  let f = playability({ entry: {}, deal: { free: true }, steam: null, people });
+  assert.equal(f.requirement, 'free'); assert.equal(f.playable, false);
+  assert.equal(f.summary, 'Free — you each need to add it to your library');
+  f = playability({ entry: { play: { owners: ['joel'] } }, deal: { free: true }, steam: null, people });
+  assert.equal(f.playable, false); assert.deepEqual(f.needs, ['rashmi']); assert.match(f.summary, /Rashmi still needs to add it/);
+  f = playability({ entry: { play: { owners: ['joel', 'rashmi'] } }, deal: { free: true }, steam: null, people });
+  assert.equal(f.playable, true);
   const p = playability({ entry: { play: { requirement: 'each' } }, deal: { free: true }, steam: null, people });
   assert.equal(p.requirement, 'each'); assert.equal(p.custom, true); assert.equal(p.playable, false);
 });
