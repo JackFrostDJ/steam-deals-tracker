@@ -57,11 +57,13 @@ globalThis.fetch = async (url, init = {}) => {
 const session = (await import('../api/session.js')).default;
 const games = (await import('../api/games.js')).default;
 const search = (await import('../api/search.js')).default;
+const account = (await import('../api/account.js')).default;
+const avatarRoute = (await import('../api/avatar.js')).default;
 
 async function call(handler, { method = 'GET', url = '/', body, cookie, origin = 'https://tracker.test' } = {}) {
   const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
   Object.assign(req, { method, url, headers: { host: 'tracker.test', 'x-forwarded-for': '1.2.3.4', ...(origin ? { origin } : {}), ...(method !== 'GET' ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) } });
-  const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body = b ? JSON.parse(b) : null; } };
+  const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.raw = b; try { this.body = b ? JSON.parse(b) : null; } catch { this.body = null; } } };
   await handler(req, res);
   return res;
 }
@@ -158,6 +160,72 @@ test('private games are only visible to, and changeable by, their owner', async 
   const removed = await call(games, { method: 'DELETE', body: { keys: [GAME2, `private:rashmi:${GAME2}`] }, cookie: joel });
   assert.equal(removed.body.removed, 1);
   assert.equal((await call(games, { cookie: rashmi })).body.games.find((x) => x.id === GAME2)?.private, true);
+});
+
+const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('account: profile, picture, username and password', async () => {
+  // profile basics
+  assert.equal((await call(account, { method: 'PATCH', body: { name: '' }, cookie: joel })).statusCode, 400);
+  const p = await call(account, { method: 'PATCH', body: { name: 'Joel J', color: '#123abc', country: 'CA' }, cookie: joel });
+  assert.equal(p.body.user.name, 'Joel J');
+  assert.equal(p.body.user.color, '#123ABC');
+  assert.equal(p.body.user.currency, 'CAD');
+  assert.equal((await call(account, { method: 'PATCH', body: { country: 'XX' }, cookie: joel })).statusCode, 400);
+  await call(account, { method: 'PATCH', body: { country: 'AU' }, cookie: joel });
+
+  // Rashmi sees the new display name; nothing secret leaks
+  const view = await call(session, { cookie: rashmi });
+  assert.equal(view.body.people.find((x) => x.id === 'joel').name, 'Joel J');
+  assert.ok(!JSON.stringify(view.body).includes('scrypt$'));
+
+  // picture: real image accepted, fake or SVG refused, served back with its type
+  assert.equal((await call(account, { method: 'POST', body: { action: 'avatar', dataUrl: 'data:image/svg+xml;base64,PHN2Zy8+' }, cookie: joel })).statusCode, 400);
+  assert.equal((await call(account, { method: 'POST', body: { action: 'avatar', dataUrl: 'data:image/png;base64,' + Buffer.from('<script>').toString('base64') }, cookie: joel })).statusCode, 400);
+  const av = await call(account, { method: 'POST', body: { action: 'avatar', dataUrl: PNG_1PX }, cookie: joel });
+  assert.match(av.body.user.avatarUrl, /^\/api\/avatar\?u=joel&v=\d+$/);
+  const img = await call(avatarRoute, { url: av.body.user.avatarUrl, cookie: rashmi });
+  assert.equal(img.headers['content-type'], 'image/png');
+  assert.equal((await call(avatarRoute, { url: av.body.user.avatarUrl })).statusCode, 401);
+  const rm = await call(account, { method: 'POST', body: { action: 'avatar', dataUrl: null }, cookie: joel });
+  assert.equal(rm.body.user.avatarUrl, null);
+
+  // username: needs current password, must be free and valid, then works for login
+  assert.equal((await call(account, { method: 'POST', body: { action: 'username', username: 'jj', currentPassword: 'joel-password-1' }, cookie: joel })).statusCode, 400);
+  assert.equal((await call(account, { method: 'POST', body: { action: 'username', username: 'jfrost', currentPassword: 'wrong' }, cookie: joel })).statusCode, 403);
+  assert.equal((await call(account, { method: 'POST', body: { action: 'username', username: 'rashmi', currentPassword: 'joel-password-1' }, cookie: joel })).statusCode, 409);
+  const un = await call(account, { method: 'POST', body: { action: 'username', username: 'JFrost', currentPassword: 'joel-password-1' }, cookie: joel });
+  assert.equal(un.body.user.username, 'jfrost');
+  assert.equal((await call(session, { method: 'POST', body: { username: 'joel', password: 'joel-password-1' } })).statusCode, 401);
+  const other = (await call(session, { method: 'POST', body: { username: 'jfrost', password: 'joel-password-1' } })).headers['set-cookie'].split(';')[0];
+
+  // password: change → this device stays in, other device is signed out, new password works
+  assert.equal((await call(account, { method: 'POST', body: { action: 'password', currentPassword: 'joel-password-1', newPassword: 'short' }, cookie: joel })).statusCode, 400);
+  const pw = await call(account, { method: 'POST', body: { action: 'password', currentPassword: 'joel-password-1', newPassword: 'brand-new-password' }, cookie: joel });
+  assert.equal(pw.statusCode, 200);
+  const fresh = pw.headers['set-cookie'].split(';')[0];
+  assert.equal((await call(games, { cookie: fresh })).statusCode, 200);
+  assert.equal((await call(games, { cookie: other })).statusCode, 401);
+  assert.equal((await call(games, { cookie: joel })).statusCode, 401);
+  assert.equal((await call(session, { method: 'POST', body: { username: 'jfrost', password: 'joel-password-1' } })).statusCode, 401);
+  const again = await call(session, { method: 'POST', body: { username: 'jfrost', password: 'brand-new-password' } });
+  assert.equal(again.statusCode, 200);
+
+  // sign out other devices
+  const so = await call(account, { method: 'POST', body: { action: 'signout-others' }, cookie: fresh });
+  const kept = so.headers['set-cookie'].split(';')[0];
+  assert.equal((await call(games, { cookie: kept })).statusCode, 200);
+  assert.equal((await call(games, { cookie: again.headers['set-cookie'].split(';')[0] })).statusCode, 401);
+  joel = kept;
+});
+
+test('setup problems are explained without revealing secrets', async () => {
+  const saved = { url: process.env.KV_REST_API_URL, redis: process.env.REDIS_URL };
+  delete process.env.KV_REST_API_URL; delete process.env.REDIS_URL;
+  const r = await call(games, { cookie: rashmi });
+  assert.equal(r.statusCode, 500);
+  assert.match(r.body.error, /^Setup problem: Database not connected/);
+  process.env.KV_REST_API_URL = saved.url;
 });
 
 test('no secret ever appears in a response', async () => {

@@ -10,10 +10,12 @@ const PATHS = {
   history: '/games/history/v2',
 };
 
+class SetupError extends Error { constructor(m) { super(m); this.status = 500; this.setup = true; } }
+
 function key() {
   const k = process.env.ITAD_API_KEY;
-  if (!k) throw new Error('ITAD_API_KEY is not set');
-  return k;
+  if (!k) throw new SetupError('ITAD_API_KEY is not set in Vercel');
+  return k.trim();
 }
 
 async function call(path, { query = {}, body } = {}) {
@@ -24,6 +26,7 @@ async function call(path, { query = {}, body } = {}) {
     headers: { 'ITAD-API-Key': key(), Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (res.status === 401 || res.status === 403) throw new SetupError(`IsThereAnyDeal rejected the API key (${res.status}). Check ITAD_API_KEY is the app's API key, not the OAuth client id/secret`);
   if (res.status === 429) throw Object.assign(new Error('IsThereAnyDeal rate limit hit, try again shortly'), { status: 503 });
   if (!res.ok) throw Object.assign(new Error(`IsThereAnyDeal ${path} returned ${res.status}`), { status: 502 });
   return res.json();

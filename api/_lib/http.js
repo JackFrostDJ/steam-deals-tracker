@@ -27,7 +27,7 @@ export async function readBody(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const text = Buffer.concat(chunks).toString();
-  if (text.length > 20000) throw Object.assign(new Error('Body too large'), { status: 413 });
+  if (text.length > 400000) throw Object.assign(new Error('Body too large'), { status: 413 });
   return text ? JSON.parse(text) : {};
 }
 
@@ -36,12 +36,14 @@ export function route(handler, { auth = true } = {}) {
   return async (req, res) => {
     try {
       if (!sameOrigin(req)) return send(res, 403, { error: 'Bad origin' });
-      const user = readSession(req);
+      const user = await readSession(req);
       if (auth && !user) return send(res, 401, { error: 'Please sign in' });
       await handler(req, res, user);
     } catch (err) {
-      console.error(err);
-      send(res, err.status || 500, { error: err.status ? err.message : 'Something went wrong on the server' });
+      if (!err.status || err.status >= 500) console.error(err);
+      // Setup problems (missing env vars, wrong keys) are safe to show: they name settings, never values.
+      const message = err.setup ? `Setup problem: ${err.message}` : err.status ? err.message : `Something went wrong on the server (${err.message})`;
+      send(res, err.status || 500, { error: message });
     }
   };
 }

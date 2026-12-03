@@ -7,6 +7,7 @@ A shared Steam game deal tracker for Joel and Rashmi, powered by the
 - Shows current price, discount, all-time low and when it was last hit, last discount, sale frequency, cheapest store, Steam review score and the game's banner art.
 - Search IsThereAnyDeal and add games, remove one or many at once, and select games to compare what they'd cost together.
 - Separate logins for each person; "Added by" is recorded automatically.
+- **Account settings** (Account button, top right): profile picture, display name, colour, country/currency, username and password, plus "sign out other devices".
 - **Private games:** switch on *Private* when adding (off by default), or use *Make private* / *Share* on any card you added. A private game is visible only to you: it is hidden from the other person's list, totals and search, and they can't delete or change it. Both of you can privately track the same game.
 
 ## How secrets are kept safe
@@ -22,11 +23,14 @@ sent to the browser (there's a test that checks this).
 | `SESSION_SECRET` | Random string, 32+ chars, signs login cookies (`npm run new-secret`) |
 | `PASSWORD_HASH_JOEL` | Joel's password hash (`npm run hash-password`) |
 | `PASSWORD_HASH_RASHMI` | Rashmi's password hash |
-| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Added automatically by the Upstash Redis integration |
+| `REDIS_URL` *or* `KV_REST_API_URL` + `KV_REST_API_TOKEN` | Added automatically when you connect a database under Storage. Either "Redis" (Redis Cloud, gives `REDIS_URL`) or "Upstash for Redis" (gives the `KV_REST_API_*` pair) works. |
+
+The `PASSWORD_HASH_*` variables are each person's **starting** password. Once someone changes
+their password in Account settings, the new hash is stored in the database and the env var is ignored.
 
 ## One-time setup
 
-1. **Database:** Vercel → this project → *Storage* → *Create* → **Upstash for Redis** (free plan) → connect it to the project. This adds the `KV_REST_API_*` variables.
+1. **Database:** Vercel → this project → *Storage* → *Create* → **Redis** or **Upstash for Redis** (free plan) → connect it to the project.
 2. **Secrets:** on your computer, in this repo folder (Node 20+ needed, no `npm install` required):
    ```bash
    npm run new-secret        # copy output → SESSION_SECRET
@@ -43,7 +47,9 @@ Rashmi can also run `npm run hash-password` herself and send you only the hash, 
 - **Change something:** edit, `npm test`, push to `main`. Vercel deploys automatically; pull requests get preview links.
 - **Settings without code:** `tracker.config.js`: users and their countries, sale-frequency thresholds, the "near low" margin, cache times.
 - **Add a person:** add them to `users` in `tracker.config.js`, then add their `PASSWORD_HASH_<NAME>` env var.
-- **Reset a password:** run `npm run hash-password` and replace the env var, then redeploy.
+- **Change your own details:** use the Account page; no redeploy needed.
+- **Forgotten password:** run `npm run hash-password`, put the result in that person's `PASSWORD_HASH_*` env var and redeploy, then in your database's console run `DEL user:<id>` (`<id>` is `joel` or `rashmi`). That restores their starting username (`joel`/`rashmi`), name and colour too. Their games are kept; they will need to re-upload their picture.
+- **If something breaks:** the page shows "Setup problem: …" for configuration issues (missing env var, wrong key, database not connected). It names the setting, never its value.
 - **Rotate the API key:** replace `ITAD_API_KEY` in Vercel and redeploy. To sign everyone out, change `SESSION_SECRET`.
 - **If IsThereAnyDeal changes its API:** all endpoint paths are in `api/_lib/itad.js`; the price maths is in `api/_lib/deals.js`, covered by `test/deals.test.js`.
 
@@ -62,7 +68,9 @@ public/           front end (plain HTML/CSS/JS, no build step)
 api/session.js    sign in / out
 api/games.js      list, add, make private/shared, batch remove
 api/search.js     IsThereAnyDeal search
-api/_lib/         ITAD client, Redis client, auth, price maths
+api/account.js    profile, picture, username, password, sign out other devices
+api/avatar.js     serves profile pictures
+api/_lib/         ITAD client, Redis clients (TCP + REST), auth, price maths
 tracker.config.js non-secret settings
 test/             node:test unit + API tests (npm test)
 ```

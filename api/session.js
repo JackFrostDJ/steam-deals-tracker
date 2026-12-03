@@ -1,18 +1,19 @@
-// GET    /api/session                       → who is signed in
+// GET    /api/session                       → who is signed in (+ everyone's public profile)
 // POST   /api/session {username, password}  → sign in
 // DELETE /api/session                       → sign out
 
-import config from '../tracker.config.js';
 import { route, send, readBody } from './_lib/http.js';
-import { findUser, verifyPassword, makeSessionCookie, clearSessionCookie } from './_lib/auth.js';
-import { redis } from './_lib/redis.js';
+import {
+  findByUsername, verifyPassword, makeSessionCookie, clearSessionCookie, publicUser, allUsers,
+  tooManyAttempts, recordFailure, clearFailures, COUNTRIES,
+} from './_lib/auth.js';
 
-const publicUser = (u) => ({ id: u.id, name: u.name, country: u.country, color: u.color });
-const people = () => config.users.map(publicUser);
+const people = async () => (await allUsers()).map(publicUser);
+const countries = Object.entries(COUNTRIES).map(([code, c]) => ({ code, ...c }));
 
 export default route(async (req, res, user) => {
   if (req.method === 'GET') {
-    return send(res, 200, { user: user ? publicUser(user) : null, people: user ? people() : [] });
+    return send(res, 200, user ? { user: publicUser(user), people: await people(), countries } : { user: null });
   }
 
   if (req.method === 'DELETE') {
@@ -21,19 +22,16 @@ export default route(async (req, res, user) => {
 
   if (req.method === 'POST') {
     const ip = String(req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
-    const failKey = `login:fail:${ip}`;
-    const fails = Number(await redis('GET', failKey).catch(() => 0)) || 0;
-    if (fails >= 10) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
-
+    if (await tooManyAttempts(`login:${ip}`)) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
     const { username, password } = await readBody(req);
-    const candidate = findUser(username);
-    const ok = candidate && verifyPassword(password, process.env[candidate.passwordEnv]);
+    const candidate = await findByUsername(username);
+    const ok = candidate && verifyPassword(password, candidate.passwordHash);
     if (!ok) {
-      await redis('INCR', failKey).then(() => redis('EXPIRE', failKey, '900')).catch(() => {});
+      await recordFailure(`login:${ip}`);
       return send(res, 401, { error: 'Wrong username or password' });
     }
-    await redis('DEL', failKey).catch(() => {});
-    return send(res, 200, { user: publicUser(candidate), people: people() }, { 'Set-Cookie': makeSessionCookie(candidate.id) });
+    await clearFailures(`login:${ip}`);
+    return send(res, 200, { user: publicUser(candidate), people: await people(), countries }, { 'Set-Cookie': makeSessionCookie(candidate) });
   }
 
   send(res, 405, { error: 'Method not allowed' });

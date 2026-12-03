@@ -21,7 +21,8 @@ h1 { font-size: clamp(30px, 5vw, 40px); line-height: 1.1; }
 .eyebrow { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; font-weight: 600; }
 header.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; }
 .avatars { display: flex; }
-.avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #10161C; border: 2px solid var(--bg); }
+.avatar { width: 36px; height: 36px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; color: #10161C; border: 2px solid var(--bg); overflow: hidden; flex-shrink: 0; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar + .avatar { margin-left: -8px; }
 
 .btn { height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel); cursor: pointer; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
@@ -106,4 +107,13 @@ dl.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .switch input:checked + .track { background: #7C6BD6; }
 .switch input:checked + .track::after { transform: translateX(18px); }
 .switch input:focus-visible + .track { outline: 2px solid var(--amber); outline-offset: 2px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.acctgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 16px; align-items: start; }
+.form { display: flex; flex-direction: column; gap: 14px; }
+.form .row > .flabel { flex: 1 1 180px; }
+.flabel { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 14px; }
+.flabel input:not([type=color]) { height: 46px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg); padding: 0 12px; }
+.flabel .colorin { height: 46px; width: 72px; padding: 4px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg); cursor: pointer; }
+.okmsg { color: var(--teal-text); }
+label.btn { user-select: none; }
 @media (max-width: 560px) { .wrap { padding: 20px 14px 220px; } .selbar .totals b { font-size: 18px; } }

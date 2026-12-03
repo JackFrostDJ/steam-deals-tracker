@@ -3,7 +3,7 @@
 
 const app = document.getElementById('app');
 const state = {
-  user: null, people: [], games: [], loading: false, error: '',
+  user: null, people: [], countries: [], view: 'list', games: [], loading: false, error: '',
   query: '', filter: 'all', sort: 'added',
   selected: new Set(),
   showAdd: false, addQuery: '', addPrivate: false, results: [], searching: false,
@@ -45,9 +45,14 @@ const img = (src, alt, fallbackText = '') => h('img', { src, alt, loading: 'lazy
 const safeUrl = (u) => (typeof u === 'string' && u.startsWith('https://') ? u : null);
 const initials = (t) => String(t).replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 const locale = () => (state.user?.country === 'CA' ? 'en-CA' : state.user?.country === 'AU' ? 'en-AU' : undefined);
-let currency = 'USD';
-const money = (n, cur = currency) => (n == null ? '—' : new Intl.NumberFormat(locale(), { style: 'currency', currency: cur }).format(n));
+const money = (n, cur = state.user?.currency || 'USD') => (n == null ? '—' : new Intl.NumberFormat(locale(), { style: 'currency', currency: cur }).format(n));
 const date = (iso) => (iso ? new Date(iso).toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+function avatar(p, size = 36, extraClass = '') {
+  if (!p) return h('span');
+  const el = h('span', { class: `avatar ${extraClass}`, style: `width:${size}px;height:${size}px;background:${p.color};font-size:${Math.round(size * 0.42)}px`, title: p.name }, (p.name || '?')[0].toUpperCase());
+  if (p.avatarUrl) el.replaceChildren(h('img', { src: p.avatarUrl, alt: '', onerror: (e) => e.currentTarget.replaceWith((p.name || '?')[0].toUpperCase()) }));
+  return el;
+}
 const personName = (id) => state.people.find((p) => p.id === id)?.name || id || '—';
 
 async function api(path, opts = {}) {
@@ -74,8 +79,6 @@ async function loadGames() {
   try {
     const { games } = await api('/api/games');
     state.games = games;
-    const priced = games.find((g) => g.deal?.available);
-    if (priced) currency = priced.deal.currency;
     const keys = new Set(games.map((g) => g.key));
     state.selected = new Set([...state.selected].filter((k) => keys.has(k)));
   } catch (e) { state.error = e.message; }
@@ -146,7 +149,7 @@ function renderLogin(err = '') {
       e.preventDefault();
       try {
         const data = await api('/api/session', { method: 'POST', body: { username: user.value, password: pass.value } });
-        state.user = data.user; state.people = data.people;
+        state.user = data.user; state.people = data.people; state.countries = data.countries || [];
         render(); loadGames();
       } catch (er) { msg.textContent = er.message; }
     },
@@ -244,6 +247,7 @@ function addPanel() {
 
 function card(g) {
   const d = g.deal || {};
+  const dm = (n) => money(n, d.currency || state.user.currency);
   const sel = state.selected.has(g.key);
   const mine = g.addedBy === state.user.id;
   const thumb = safeUrl(g.thumbnail);
@@ -263,14 +267,14 @@ function card(g) {
         h('div', { style: 'min-width:0' }, h('h3', { style: 'font-size:21px' }, g.title), meta && h('span', { class: 'small muted' }, meta)),
         d.available ? h('span', { class: `pill ${d.frequency}`, title: `${d.saleStarts12m} Steam sales in the last 12 months` }, `${d.frequency} sale freq.`) : null),
       d.available ? [
-        h('div', { class: 'price' }, h('span', { class: 'now' }, money(d.current)), d.onSale ? h('s', {}, money(d.regular)) : null,
+        h('div', { class: 'price' }, h('span', { class: 'now' }, dm(d.current)), d.onSale ? h('s', {}, dm(d.regular)) : null,
           h('span', { class: `verdict ${verdictClass}` }, d.verdict)),
         h('div', {}, h('div', { class: 'bar', role: 'img', 'aria-label': `Price is ${barPct}% of the way from all-time low to full price` }, h('span', { style: `width:${barPct}%` })),
-          h('div', { class: 'barlabels' }, h('span', {}, `Lowest ${money(d.low)}`), h('span', {}, `Full ${money(d.regular)}`))),
+          h('div', { class: 'barlabels' }, h('span', {}, `Lowest ${dm(d.low)}`), h('span', {}, `Full ${dm(d.regular)}`))),
         h('dl', { class: 'facts' },
-          fact('Regular price', money(d.regular)),
+          fact('Regular price', dm(d.regular)),
           fact('Discount now', d.onSale ? `-${d.cut}%` : 'None'),
-          fact('All-time low', `${money(d.low)} (-${d.lowCut}%)`),
+          fact('All-time low', `${dm(d.low)} (-${d.lowCut}%)`),
           fact('Last at that low', date(d.lowDate)),
           fact('Last discount', d.onSale ? 'On sale now' : date(d.lastDiscountDate)),
           fact('Cheapest at', d.bestShop + (d.voucher ? ` (code ${d.voucher})` : '')),
@@ -279,7 +283,8 @@ function card(g) {
       ] : h('p', { class: 'muted' }, 'No store is selling a Steam key for this game right now.'),
       h('div', { class: 'foot' },
         h('span', { class: 'row', style: 'gap:10px' },
-          h('span', {}, g.private ? 'Only you can see this' : ['Added by ', h('strong', { style: 'color:var(--text)' }, personName(g.addedBy))]),
+          h('span', { class: 'row', style: 'gap:8px' }, g.private ? 'Only you can see this'
+            : [avatar(state.people.find((p) => p.id === g.addedBy), 22), h('span', {}, 'Added by ', h('strong', { style: 'color:var(--text)' }, personName(g.addedBy)))]),
           mine ? h('button', { type: 'button', class: 'linkbtn', onclick: (e) => setPrivate(g, !g.private, e.currentTarget) },
             svg(g.private ? ICON.users : ICON.lock, 14), g.private ? 'Share' : 'Make private') : null),
         h('span', { class: 'row', style: 'gap:14px' },
@@ -317,6 +322,7 @@ function selectionBar() {
 
 function render() {
   if (!state.user) return renderLogin();
+  if (state.view === 'account') return renderAccount();
   const focusedId = document.activeElement?.id;
   const others = state.people.filter((p) => p.id !== state.user.id).map((p) => p.name).join(' and ');
   app.replaceChildren(...[
@@ -326,8 +332,9 @@ function render() {
         h('h1', {}, 'Our Deal Watchlist'),
         h('p', { class: 'muted', style: 'margin:0' }, `Shared between ${state.people.map((p) => p.name).join(' and ')}.`)),
       h('div', { class: 'row' },
-        h('div', { class: 'avatars' }, state.people.map((p) => h('span', { class: 'avatar', style: `background:${p.color}`, title: p.name }, p.name[0]))),
-        h('span', { class: 'small muted' }, `Signed in as ${state.user.name} · prices in ${currency} (${state.user.country})`),
+        h('div', { class: 'avatars' }, state.people.map((p) => avatar(p))),
+        h('span', { class: 'small muted' }, `Prices in ${state.user.currency} (${state.user.country})`),
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => { state.view = 'account'; render(); } }, avatar(state.user, 26), 'Account'),
         h('button', { type: 'button', class: 'btn ghost', 'aria-label': 'Refresh prices', onclick: loadGames }, svg(ICON.refresh)),
         h('button', { type: 'button', class: 'btn ghost', onclick: async () => { await api('/api/session', { method: 'DELETE' }); state.user = null; state.games = []; render(); } }, 'Sign out'))),
     renderStats(),
@@ -342,11 +349,132 @@ function render() {
   if (focusedId) document.getElementById(focusedId)?.focus();
 }
 
+// ---------- account ----------
+function applyUser(user) {
+  const countryChanged = user.country !== state.user.country;
+  state.user = user;
+  state.people = state.people.map((p) => (p.id === user.id ? user : p));
+  if (countryChanged) { state.games = []; loadGames(); }
+}
+
+// Centre-crop to a square and shrink to 256px so uploads are small (~10–40 KB).
+async function shrinkImage(file) {
+  if (!/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(file.type) && !file.type.startsWith('image/')) throw new Error('Pick an image file');
+  if (file.size > 15 * 1024 * 1024) throw new Error('That image is over 15 MB');
+  const bmp = await createImageBitmap(file);
+  const side = Math.min(bmp.width, bmp.height);
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  c.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
+  let url = c.toDataURL('image/webp', 0.85);
+  if (!url.startsWith('data:image/webp')) url = c.toDataURL('image/jpeg', 0.85);
+  return url;
+}
+
+function section(title, desc, ...body) {
+  return h('section', { class: 'panel' }, h('div', {}, h('h2', { style: 'font-size:19px' }, title), desc && h('p', { class: 'muted small', style: 'margin:4px 0 0' }, desc)), ...body);
+}
+function formMsg() { return h('p', { class: 'small', role: 'status', style: 'margin:0;min-height:1.2em' }); }
+function setMsg(el, text, ok) { el.textContent = text; el.className = `small ${ok ? 'okmsg' : 'error'}`; }
+function input(id, label, attrs = {}) {
+  const el = h('input', { id, ...attrs });
+  return [h('label', { class: 'flabel', for: id }, label, el), el];
+}
+
+function renderAccount() {
+  const u = state.user;
+
+  // Picture
+  const picMsg = formMsg();
+  const fileIn = h('input', { type: 'file', accept: 'image/*', class: 'sr', id: 'pic', onchange: async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    setMsg(picMsg, 'Uploading…', true);
+    try {
+      const dataUrl = await shrinkImage(f);
+      const { user } = await api('/api/account', { method: 'POST', body: { action: 'avatar', dataUrl } });
+      applyUser(user); render(); toast('Picture updated');
+    } catch (er) { setMsg(picMsg, er.message, false); }
+  } });
+  const pic = section('Profile picture', 'Shown next to games you add. Square-cropped to 256 px; JPEG, PNG or WebP.',
+    h('div', { class: 'row' }, avatar(u, 88),
+      h('label', { class: 'btn', for: 'pic', tabindex: '0', onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } } }, u.avatarUrl ? 'Change picture' : 'Upload picture'),
+      fileIn,
+      u.avatarUrl ? h('button', { type: 'button', class: 'btn ghost', onclick: async () => {
+        try { const { user } = await api('/api/account', { method: 'POST', body: { action: 'avatar', dataUrl: null } }); applyUser(user); render(); toast('Picture removed'); }
+        catch (er) { setMsg(picMsg, er.message, false); }
+      } }, 'Remove') : null),
+    picMsg);
+
+  // Profile basics
+  const [nameL, nameI] = input('acc-name', 'Display name', { value: u.name, maxlength: '40', required: true, autocomplete: 'nickname' });
+  const [colorL, colorI] = input('acc-color', 'Colour', { type: 'color', value: u.color, class: 'colorin' });
+  const countrySel = h('select', { id: 'acc-country', class: 'sort' }, state.countries.map((c) => h('option', { value: c.code, selected: c.code === u.country }, `${c.name} (${c.currency})`)));
+  const profMsg = formMsg();
+  const profile = section('Profile', 'Your display name and colour are what the other person sees. Country sets the currency of your prices.',
+    h('form', { class: 'form', onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const { user } = await api('/api/account', { method: 'PATCH', body: { name: nameI.value, color: colorI.value, country: countrySel.value } });
+        applyUser(user); setMsg(profMsg, 'Saved', true); render();
+      } catch (er) { setMsg(profMsg, er.message, false); }
+    } }, nameL, h('div', { class: 'row' }, colorL, h('label', { class: 'flabel', for: 'acc-country' }, 'Country / currency', countrySel)),
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Save profile'), profMsg)));
+
+  // Username
+  const [userL, userI] = input('acc-user', 'New username', { value: u.username, autocomplete: 'username', autocapitalize: 'none', pattern: '[a-z0-9][a-z0-9_.\\-]{2,23}', required: true });
+  const [upL, upI] = input('acc-user-pw', 'Current password', { type: 'password', autocomplete: 'current-password', required: true });
+  const userMsg = formMsg();
+  const uname = section('Username', `You sign in with “${u.username}”. 3–24 characters: lowercase letters, numbers, . _ -`,
+    h('form', { class: 'form', onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const { user } = await api('/api/account', { method: 'POST', body: { action: 'username', username: userI.value, currentPassword: upI.value } });
+        applyUser(user); render(); toast(`Username changed to ${user.username}`);
+      } catch (er) { setMsg(userMsg, er.message, false); }
+    } }, h('div', { class: 'row' }, userL, upL), h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Change username'), userMsg)));
+
+  // Password
+  const [curL, curI] = input('acc-pw-cur', 'Current password', { type: 'password', autocomplete: 'current-password', required: true });
+  const [newL, newI] = input('acc-pw-new', 'New password', { type: 'password', autocomplete: 'new-password', minlength: '10', required: true });
+  const [conL, conI] = input('acc-pw-con', 'Confirm new password', { type: 'password', autocomplete: 'new-password', minlength: '10', required: true });
+  const pwMsg = formMsg();
+  const pw = section('Password', 'At least 10 characters. Changing it signs you out everywhere except this device.',
+    h('form', { class: 'form', onsubmit: async (e) => {
+      e.preventDefault();
+      if (newI.value !== conI.value) return setMsg(pwMsg, "New passwords don't match", false);
+      try {
+        await api('/api/account', { method: 'POST', body: { action: 'password', currentPassword: curI.value, newPassword: newI.value } });
+        curI.value = newI.value = conI.value = '';
+        setMsg(pwMsg, 'Password changed. Other devices have been signed out.', true);
+      } catch (er) { setMsg(pwMsg, er.message, false); }
+    } }, curL, h('div', { class: 'row' }, newL, conL), h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Change password'), pwMsg)));
+
+  // Sessions
+  const sesMsg = formMsg();
+  const sessions = section('Devices', 'Lost a phone or signed in somewhere public? Sign out everywhere else.',
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'btn', onclick: async () => {
+        try { await api('/api/account', { method: 'POST', body: { action: 'signout-others' } }); setMsg(sesMsg, 'Other devices signed out', true); }
+        catch (er) { setMsg(sesMsg, er.message, false); }
+      } }, 'Sign out other devices'),
+      h('button', { type: 'button', class: 'btn ghost', onclick: async () => { await api('/api/session', { method: 'DELETE' }); state.user = null; state.games = []; state.view = 'list'; render(); } }, 'Sign out'),
+      sesMsg));
+
+  app.replaceChildren(
+    h('header', { class: 'top' },
+      h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+        h('button', { type: 'button', class: 'linkbtn', onclick: () => { state.view = 'list'; render(); } }, '← Back to watchlist'),
+        h('h1', {}, 'Account'),
+        h('p', { class: 'muted', style: 'margin:0' }, `Signed in as ${u.name} (${u.username})`)),
+      avatar(u, 56)),
+    h('div', { class: 'acctgrid' }, pic, profile, uname, pw, sessions));
+}
+
 // ---------- boot ----------
 (async () => {
   try {
     const s = await api('/api/session');
-    state.user = s.user; state.people = s.people;
+    state.user = s.user; state.people = s.people || []; state.countries = s.countries || [];
   } catch { /* show login */ }
   render();
   if (state.user) loadGames();
